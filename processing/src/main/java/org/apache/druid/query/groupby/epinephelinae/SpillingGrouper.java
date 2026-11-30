@@ -40,6 +40,7 @@ import org.apache.druid.query.aggregation.AggregatorFactory;
 import org.apache.druid.query.groupby.GroupByStatsProvider;
 import org.apache.druid.query.groupby.orderby.DefaultLimitSpec;
 import org.apache.druid.segment.ColumnSelectorFactory;
+import org.apache.druid.utils.CloseableUtils;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -298,37 +299,43 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
     iterators.add(grouper.iterator(sorted));
 
     final Closer closer = Closer.create();
-    for (final File file : files) {
-      final MappingIterator<Entry<KeyType>> fileIterator = read(file, keySerde.keyClazz());
+    try {
+      for (final File file : files) {
+        final MappingIterator<Entry<KeyType>> fileIterator = read(file, keySerde.keyClazz());
 
-      iterators.add(
-          CloseableIterators.withEmptyBaggage(
-              Iterators.transform(
-                  fileIterator,
-                  new Function<>()
-                  {
-                    final ReusableEntry<KeyType> reusableEntry =
-                        ReusableEntry.create(keySerde, aggregatorFactories.length);
-
-                    @Override
-                    public Entry<KeyType> apply(Entry<KeyType> entry)
+        iterators.add(
+            CloseableIterators.withEmptyBaggage(
+                Iterators.transform(
+                    fileIterator,
+                    new Function<>()
                     {
-                      final Object[] deserializedValues = reusableEntry.getValues();
-                      for (int i = 0; i < deserializedValues.length; i++) {
-                        deserializedValues[i] = aggregatorFactories[i].deserialize(entry.getValues()[i]);
-                        if (deserializedValues[i] instanceof Integer) {
-                          // Hack to satisfy the groupBy unit tests; perhaps we could do better by adjusting Jackson config.
-                          deserializedValues[i] = ((Integer) deserializedValues[i]).longValue();
+                      final ReusableEntry<KeyType> reusableEntry =
+                          ReusableEntry.create(keySerde, aggregatorFactories.length);
+
+                      @Override
+                      public Entry<KeyType> apply(Entry<KeyType> entry)
+                      {
+                        final Object[] deserializedValues = reusableEntry.getValues();
+                        for (int i = 0; i < deserializedValues.length; i++) {
+                          deserializedValues[i] = aggregatorFactories[i].deserialize(entry.getValues()[i]);
+                          if (deserializedValues[i] instanceof Integer) {
+                            // Hack to satisfy the groupBy unit tests; perhaps we could do better by adjusting Jackson config.
+                            deserializedValues[i] = ((Integer) deserializedValues[i]).longValue();
+                          }
                         }
+                        reusableEntry.setKey(entry.getKey());
+                        return reusableEntry;
                       }
-                      reusableEntry.setKey(entry.getKey());
-                      return reusableEntry;
                     }
-                  }
-              )
-          )
-      );
-      closer.register(fileIterator);
+                )
+            )
+        );
+        closer.register(fileIterator);
+      }
+    }
+    catch (Throwable t) {
+      // the caller never gets the iterator, so the spill files opened before the failure are closed here
+      throw CloseableUtils.closeAndWrapInCatch(t, closer);
     }
 
     final Iterator<Entry<KeyType>> baseIterator;
@@ -373,14 +380,22 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
 
   private MappingIterator<Entry<KeyType>> read(final File file, final Class<KeyType> keyClazz)
   {
+    final InputStream in;
     try {
-      return spillMapper.readValues(
-          spillMapper.getFactory().createParser(new LZ4BlockInputStream(new FileInputStream(file))),
-          spillMapper.getTypeFactory().constructParametricType(ReusableEntry.class, keyClazz)
-      );
+      in = new LZ4BlockInputStream(new FileInputStream(file));
     }
     catch (IOException e) {
       throw new RuntimeException(e);
+    }
+    try {
+      return spillMapper.readValues(
+          spillMapper.getFactory().createParser(in),
+          spillMapper.getTypeFactory().constructParametricType(ReusableEntry.class, keyClazz)
+      );
+    }
+    catch (Throwable t) {
+      // the stream is closed by the returned iterator, so a failure to create it must close the stream here
+      throw CloseableUtils.closeAndWrapInCatch(t, in);
     }
   }
 
