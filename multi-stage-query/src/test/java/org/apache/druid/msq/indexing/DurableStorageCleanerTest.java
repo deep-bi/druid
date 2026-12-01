@@ -44,7 +44,9 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -158,6 +160,54 @@ public class DurableStorageCleanerTest
     durableStorageCleaner.run();
 
     Assert.assertEquals(Sets.newHashSet(STRAY_DIR, intermediateFilesPath), capturedArguments.getValue());
+  }
+
+  @Test
+  public void testRunDeletesInBatchesAndKeepsTheRemainder() throws Exception
+  {
+    final List<String> strayFiles = new ArrayList<>();
+    for (int i = 0; i < 10_001; i++) {
+      strayFiles.add(STRAY_DIR + i);
+    }
+
+    final List<String> listing = ImmutableList.<String>builder()
+        .addAll(strayFiles)
+        .add(DurableStorageUtils.getControllerDirectory(TASK_ID))
+        .build();
+
+    EasyMock.expect(TASK_STORAGE.getCompletedTasksInfo(EasyMock.anyObject(), EasyMock.anyInt()))
+            .andReturn(List.of())
+            .anyTimes();
+    EasyMock.expect(STORAGE_CONNECTOR.listDir(EasyMock.anyString()))
+            .andReturn(listing.iterator())
+            .anyTimes();
+    EasyMock.expect(TASK_RUNNER_WORK_ITEM.getTaskId()).andReturn(TASK_ID)
+            .anyTimes();
+    EasyMock.expect((Collection<TaskRunnerWorkItem>) TASK_RUNNER.getRunningTasks())
+            .andReturn(ImmutableList.of(TASK_RUNNER_WORK_ITEM))
+            .anyTimes();
+    EasyMock.expect(TASK_MASTER.getTaskRunner()).andReturn(Optional.of(TASK_RUNNER)).anyTimes();
+
+    final Set<String> deleted = new HashSet<>();
+    final List<Integer> batchSizes = new ArrayList<>();
+    // The cleaner clears and reuses the same set between batches, so copy each batch here instead of capturing it.
+    STORAGE_CONNECTOR.deleteFiles(EasyMock.anyObject());
+    EasyMock.expectLastCall().andAnswer(() -> {
+      final Iterable<String> batch = EasyMock.getCurrentArgument(0);
+      int size = 0;
+      for (String file : batch) {
+        deleted.add(file);
+        size++;
+      }
+      batchSizes.add(size);
+      return null;
+    }).anyTimes();
+    EasyMock.replay(TASK_STORAGE, TASK_MASTER, TASK_RUNNER, TASK_RUNNER_WORK_ITEM, STORAGE_CONNECTOR);
+
+    durableStorageCleaner.run();
+
+    Assert.assertTrue("expected more than one batch, got " + batchSizes, batchSizes.size() > 1);
+    Assert.assertEquals(Sets.newHashSet(strayFiles), deleted);
   }
 
   @Test
