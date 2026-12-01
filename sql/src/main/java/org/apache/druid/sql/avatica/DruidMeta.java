@@ -330,7 +330,20 @@ public class DruidMeta extends MetaImpl
 
   private AuthenticationResult doAuthenticate(final DruidConnection druidConnection)
   {
-    final AuthenticationResult authenticationResult = authenticateConnection(druidConnection);
+    final AuthenticationResult authenticationResult;
+    try {
+      authenticationResult = authenticateConnection(druidConnection);
+    }
+    catch (Throwable t) {
+      // Some authenticators reject bad credentials by throwing instead of returning null, such as druid-basic-security
+      // on a wrong password for an existing user. That is just as terminal for this connection, so release its slot
+      // here too. Leave the connection open on other exceptions, which can be transient, such as druid-basic-security
+      // failing before the Broker has loaded its user map.
+      if (isUnauthorized(t)) {
+        closeConnection(new ConnectionHandle(druidConnection.getConnectionId()));
+      }
+      throw t;
+    }
     if (authenticationResult != null) {
       return authenticationResult;
     }
@@ -421,10 +434,7 @@ public class DruidMeta extends MetaImpl
     if (t instanceof NoSuchConnectionException) {
       throw (NoSuchConnectionException) t;
     }
-    // BasicSecurityAuthenticationException is not visible here.
-    String className = t.getClass().getSimpleName();
-    if (t instanceof ForbiddenException ||
-        "BasicSecurityAuthenticationException".equals(className)) {
+    if (isUnauthorized(t)) {
       throw new AvaticaRuntimeException(
           t.getMessage(),
           ErrorResponse.UNAUTHORIZED_ERROR_CODE,
@@ -435,6 +445,16 @@ public class DruidMeta extends MetaImpl
 
     // Let Avatica do its default mapping.
     throw errorHandler.sanitize(t);
+  }
+
+  /**
+   * Whether {@link #mapException} reports this exception with {@link ErrorResponse#UNAUTHORIZED_ERROR_CODE}.
+   */
+  private static boolean isUnauthorized(final Throwable t)
+  {
+    // BasicSecurityAuthenticationException is not visible here.
+    return t instanceof ForbiddenException ||
+           "BasicSecurityAuthenticationException".equals(t.getClass().getSimpleName());
   }
 
   protected ExecuteResult doFetch(AbstractDruidJdbcStatement druidStatement, int maxRows)
