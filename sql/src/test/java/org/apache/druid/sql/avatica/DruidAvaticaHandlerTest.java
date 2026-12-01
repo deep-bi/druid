@@ -46,6 +46,7 @@ import org.apache.druid.guice.StartupInjectorBuilder;
 import org.apache.druid.guice.security.PolicyModule;
 import org.apache.druid.initialization.CoreInjectorBuilder;
 import org.apache.druid.java.util.common.DateTimes;
+import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.Pair;
 import org.apache.druid.java.util.common.RE;
 import org.apache.druid.java.util.common.StringUtils;
@@ -140,6 +141,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Tests the Avatica-based JDBC implementation using JSON serialization. See
@@ -1179,6 +1181,25 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     );
   }
 
+  @Test
+  public void testUnauthorizedExceptionFreesSlotWhileClientKeepsConnectionOpen() throws Exception
+  {
+    // Like druid-basic-security on a wrong password for an existing user: throw instead of returning null.
+    assertFailedAuthenticationFreesSlotWhileClientKeepsConnectionOpen(
+        new AllowAllAuthenticator()
+        {
+          @Override
+          public AuthenticationResult authenticateJDBCContext(Map<String, Object> context)
+          {
+            if (!"druid".equals(context.get("password"))) {
+              throw new BasicSecurityAuthenticationException("Unauthorized");
+            }
+            return new AuthenticationResult((String) context.get("user"), AuthConfig.ALLOW_ALL_NAME, null, null);
+          }
+        }
+    );
+  }
+
   /**
    * Fails authentication on a statement of a connection that the client keeps open, then opens a second connection
    * with {@code maxConnections = 1}. The second connection can run a query only if the server released the slot of
@@ -1221,6 +1242,72 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     }
     finally {
       exec.shutdown();
+    }
+  }
+
+  @Test
+  public void testOperationalAuthenticationErrorKeepsConnectionOpen() throws Exception
+  {
+    // Like druid-basic-security while the Broker has no user map yet: the authenticator fails without rejecting the
+    // credentials, so the client can retry on the same connection once the error clears.
+    final AtomicBoolean userMapLoaded = new AtomicBoolean();
+    final AvaticaServerConfig config = new AvaticaServerConfig();
+    final ScheduledExecutorService exec = Execs.scheduledSingleThreaded("testAuthErrorKeepOpen");
+    final DruidMeta druidMeta = new DruidMeta(
+        makeStatementFactory(),
+        DefaultQueryConfig.NIL,
+        config,
+        new ErrorHandler(new ServerConfig()),
+        exec,
+        ImmutableList.of(
+            new AllowAllAuthenticator()
+            {
+              @Override
+              public AuthenticationResult authenticateJDBCContext(Map<String, Object> context)
+              {
+                if (!userMapLoaded.get()) {
+                  throw new IAE("No userMap is available for authenticator with prefix: [%s]", "basic");
+                }
+                return new AuthenticationResult((String) context.get("user"), AuthConfig.ALLOW_ALL_NAME, null, null);
+              }
+            }
+        ),
+        new ResultFetcherFactory(config.fetchTimeoutMs)
+    );
+
+    // Unlike ServerWrapper.getConnection(), leave transparent_reconnection off, so that the retry below succeeds only
+    // if the server kept this connection and its statement open.
+    final Properties props = new Properties();
+    props.setProperty("user", "regularUser");
+    props.setProperty("password", "druid");
+
+    try (final ServerWrapper authServer = new ServerWrapper(druidMeta);
+         final Connection connection = DriverManager.getConnection(authServer.url, props)) {
+      final Statement statement = connection.createStatement();
+      Assert.assertThrows(
+          SQLException.class,
+          () -> statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")
+      );
+
+      userMapLoaded.set(true);
+      try (final ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")) {
+        Assert.assertTrue(resultSet.next());
+      }
+    }
+    finally {
+      exec.shutdown();
+    }
+  }
+
+  /**
+   * Stand-in for the druid-basic-security exception of the same name, which is not on this module's classpath.
+   * {@link DruidMeta} recognizes it by its simple name.
+   */
+  private static class BasicSecurityAuthenticationException extends IllegalArgumentException
+  {
+    BasicSecurityAuthenticationException(final String message)
+    {
+      super(message);
     }
   }
 
