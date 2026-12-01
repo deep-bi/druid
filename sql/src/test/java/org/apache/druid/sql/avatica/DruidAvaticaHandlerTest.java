@@ -70,8 +70,11 @@ import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.log.TestRequestLogger;
 import org.apache.druid.server.metrics.NoopServiceEmitter;
 import org.apache.druid.server.security.Access;
+import org.apache.druid.server.security.AllowAllAuthenticator;
 import org.apache.druid.server.security.AuthConfig;
 import org.apache.druid.server.security.AuthTestUtils;
+import org.apache.druid.server.security.AuthenticationResult;
+import org.apache.druid.server.security.Authenticator;
 import org.apache.druid.server.security.AuthenticatorMapper;
 import org.apache.druid.server.security.AuthorizerMapper;
 import org.apache.druid.server.security.Escalator;
@@ -198,7 +201,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     );
   }
 
-  private class ServerWrapper
+  private class ServerWrapper implements AutoCloseable
   {
     final DruidMeta druidMeta;
     final Server server;
@@ -240,6 +243,7 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     //  return DriverManager.getConnection(url);
     //}
 
+    @Override
     public void close() throws Exception
     {
       druidMeta.closeAllConnections();
@@ -1041,6 +1045,144 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
     for (int i = 0; i < CONNECTION_LIMIT * 2; i++) {
       try (Connection connection = server.getUserConnection()) {
       }
+    }
+  }
+
+  @Test
+  public void testStatementExecutionFailsAuthenticationAndFreesConnectionSlot() throws Exception
+  {
+    final AvaticaServerConfig config = new AvaticaServerConfig();
+    config.maxConnections = 1;
+    config.maxStatementsPerConnection = STATEMENT_LIMIT;
+
+    final ScheduledExecutorService exec = Execs.scheduledSingleThreaded("testCreateStatementAuthFailure");
+    final List<Authenticator> authenticators = ImmutableList.of(
+        new AllowAllAuthenticator()
+        {
+          @Override
+          public AuthenticationResult authenticateJDBCContext(Map<String, Object> context)
+          {
+            if (!"druid".equals(context.get("password"))) {
+              return null;
+            }
+            return new AuthenticationResult((String) context.get("user"), AuthConfig.ALLOW_ALL_NAME, null, null);
+          }
+        }
+    );
+
+    final DruidMeta druidMeta = new DruidMeta(
+        makeStatementFactory(),
+        config,
+        new ErrorHandler(new ServerConfig()),
+        exec,
+        authenticators,
+        new ResultFetcherFactory(config.fetchTimeoutMs)
+    );
+
+    try (final ServerWrapper authServer = new ServerWrapper(druidMeta)) {
+      try (final Connection badConnection = authServer.getConnection("regularUser", "wrong-password")) {
+        // openConnection() and createStatement() succeed even with bad credentials;
+        // authentication is deferred until the statement is actually executed.
+        final Statement badStatement = badConnection.createStatement();
+        final AvaticaSqlException ex = Assert.assertThrows(
+            AvaticaSqlException.class,
+            () -> badStatement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")
+        );
+        Assert.assertTrue(ex.getMessage().contains("Unauthorized"));
+      }
+
+      // The failed connection must not have consumed the only available slot: a correctly
+      // authenticated connection should succeed immediately afterward, with no need to wait
+      // for the idle timeout or for another connection attempt to trigger closeIfEmpty() eviction.
+      try (final Connection goodConnection = authServer.getConnection("regularUser", "druid")) {
+        // Statement/ResultSet are kept open (then closed in the finally block below) because
+        // closing them immediately would let closeIfEmpty() reclaim the connection's slot before
+        // the sanity check below runs.
+        final Statement statement = goodConnection.createStatement();
+        final ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo");
+        try {
+          Assert.assertTrue(resultSet.next());
+
+          // Sanity check the other direction: once the single slot is legitimately occupied by a
+          // connection with a real statement on it, a new connection attempt must still be blocked.
+          // The fix only frees slots on authentication failure; it must not otherwise weaken
+          // maxConnections enforcement.
+          final AvaticaClientRuntimeException blockedEx = Assert.assertThrows(
+              AvaticaClientRuntimeException.class,
+              () -> authServer.getConnection("regularUser", "druid")
+          );
+          Assert.assertTrue(blockedEx.getMessage().contains("Too many connections"));
+        }
+        finally {
+          resultSet.close();
+          statement.close();
+        }
+      }
+    }
+    finally {
+      exec.shutdown();
+    }
+  }
+
+  @Test
+  public void testFailedAuthenticationFreesSlotWhileClientKeepsConnectionOpen() throws Exception
+  {
+    assertFailedAuthenticationFreesSlotWhileClientKeepsConnectionOpen(
+        new AllowAllAuthenticator()
+        {
+          @Override
+          public AuthenticationResult authenticateJDBCContext(Map<String, Object> context)
+          {
+            if (!"druid".equals(context.get("password"))) {
+              return null;
+            }
+            return new AuthenticationResult((String) context.get("user"), AuthConfig.ALLOW_ALL_NAME, null, null);
+          }
+        }
+    );
+  }
+
+  /**
+   * Fails authentication on a statement of a connection that the client keeps open, then opens a second connection
+   * with {@code maxConnections = 1}. The second connection can run a query only if the server released the slot of
+   * the failed one. Unlike {@link #testStatementExecutionFailsAuthenticationAndFreesConnectionSlot}, the client does
+   * not close the failed connection first, so its own close() cannot be what frees the slot.
+   */
+  private void assertFailedAuthenticationFreesSlotWhileClientKeepsConnectionOpen(
+      final Authenticator authenticator
+  ) throws Exception
+  {
+    final AvaticaServerConfig config = new AvaticaServerConfig();
+    config.maxConnections = 1;
+    config.maxStatementsPerConnection = STATEMENT_LIMIT;
+
+    final ScheduledExecutorService exec = Execs.scheduledSingleThreaded("testAuthFailureKeepOpen");
+    final DruidMeta druidMeta = new DruidMeta(
+        makeStatementFactory(),
+        config,
+        new ErrorHandler(new ServerConfig()),
+        exec,
+        ImmutableList.of(authenticator),
+        new ResultFetcherFactory(config.fetchTimeoutMs)
+    );
+
+    try (final ServerWrapper authServer = new ServerWrapper(druidMeta);
+         final Connection badConnection = authServer.getConnection("regularUser", "wrong-password")) {
+      final Statement badStatement = badConnection.createStatement();
+      Assert.assertThrows(
+          SQLException.class,
+          () -> badStatement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")
+      );
+
+      // badConnection is still open on the client, so only the server can have released its slot.
+      try (final Connection goodConnection = authServer.getConnection("regularUser", "druid");
+           final Statement statement = goodConnection.createStatement();
+           final ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")) {
+        Assert.assertTrue(resultSet.next());
+      }
+    }
+    finally {
+      exec.shutdown();
     }
   }
 
