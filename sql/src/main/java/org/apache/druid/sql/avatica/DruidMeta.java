@@ -872,8 +872,15 @@ public class DruidMeta extends MetaImpl
     return connection.sync(
         exec.schedule(
             () -> {
-              LOG.debug("Connection [%s] timed out.", connectionId);
-              closeConnection(new ConnectionHandle(connectionId));
+              // Remove only the connection this timer was scheduled for. Closing a connection cancels its timer, but a
+              // request that fetched the connection just before it closed can still schedule one. By then a client
+              // using transparent reconnection may have reopened the same id, and this timer must not close the new
+              // connection.
+              if (connections.remove(connectionId, connection)) {
+                LOG.debug("Connection [%s] timed out.", connectionId);
+                connectionCount.decrementAndGet();
+                connection.close();
+              }
             },
             new Interval(DateTimes.nowUtc(), config.getConnectionIdleTimeout()).toDurationMillis(),
             TimeUnit.MILLISECONDS
