@@ -34,10 +34,13 @@ import com.google.inject.TypeLiteral;
 import com.google.inject.multibindings.Multibinder;
 import com.google.inject.name.Names;
 import org.apache.calcite.avatica.AvaticaClientRuntimeException;
+import org.apache.calcite.avatica.AvaticaConnection;
 import org.apache.calcite.avatica.AvaticaSqlException;
 import org.apache.calcite.avatica.BuiltInConnectionProperty;
+import org.apache.calcite.avatica.ConnectionPropertiesImpl;
 import org.apache.calcite.avatica.Meta;
 import org.apache.calcite.avatica.MissingResultsException;
+import org.apache.calcite.avatica.NoSuchConnectionException;
 import org.apache.calcite.avatica.NoSuchStatementException;
 import org.apache.calcite.avatica.SqlType;
 import org.apache.druid.guice.LazySingleton;
@@ -69,6 +72,8 @@ import org.apache.druid.server.QuerySchedulerProvider;
 import org.apache.druid.server.QueryStackTests;
 import org.apache.druid.server.RequestLogLine;
 import org.apache.druid.server.SpecificSegmentsQuerySegmentWalker;
+import org.apache.druid.server.coordinator.simulate.BlockingExecutorService;
+import org.apache.druid.server.coordinator.simulate.WrappingScheduledExecutorService;
 import org.apache.druid.server.initialization.ServerConfig;
 import org.apache.druid.server.log.RequestLogger;
 import org.apache.druid.server.log.TestRequestLogger;
@@ -137,9 +142,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
@@ -1297,6 +1304,98 @@ public class DruidAvaticaHandlerTest extends CalciteTestBase
       try (final ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")) {
         Assert.assertTrue(resultSet.next());
       }
+    }
+    finally {
+      exec.shutdown();
+    }
+  }
+
+  /**
+   * The server closes a connection whose authentication fails, and a client with transparent reconnection then
+   * reopens the connection under the same id. Idle timers of the closed connection must not close the reopened one.
+   */
+  @Test
+  public void testIdleTimerOfClosedConnectionDoesNotCloseReopenedConnection() throws Exception
+  {
+    final AtomicBoolean credentialsAccepted = new AtomicBoolean();
+    final AvaticaServerConfig config = new AvaticaServerConfig();
+
+    // Idle timers run only when this test runs them, in the order they were scheduled. Cancelled ones are skipped.
+    final BlockingExecutorService timers = new BlockingExecutorService("testIdleTimerAfterReopen");
+    final List<Runnable> timerTasks = new CopyOnWriteArrayList<>();
+    final List<ScheduledFuture<?>> timerFutures = new CopyOnWriteArrayList<>();
+    final ScheduledExecutorService exec = new WrappingScheduledExecutorService(
+        "testIdleTimerAfterReopen",
+        timers,
+        false
+    )
+    {
+      @Override
+      public ScheduledFuture<?> schedule(final Runnable command, final long delay, final TimeUnit unit)
+      {
+        final ScheduledFuture<?> future = super.schedule(command, delay, unit);
+        timerTasks.add(command);
+        timerFutures.add(future);
+        return future;
+      }
+    };
+    final DruidMeta druidMeta = new DruidMeta(
+        makeStatementFactory(),
+        DefaultQueryConfig.NIL,
+        config,
+        new ErrorHandler(new ServerConfig()),
+        exec,
+        ImmutableList.of(
+            new AllowAllAuthenticator()
+            {
+              @Override
+              public AuthenticationResult authenticateJDBCContext(Map<String, Object> context)
+              {
+                if (!credentialsAccepted.get()) {
+                  return null;
+                }
+                return new AuthenticationResult((String) context.get("user"), AuthConfig.ALLOW_ALL_NAME, null, null);
+              }
+            }
+        ),
+        new ResultFetcherFactory(config.fetchTimeoutMs)
+    );
+
+    // getUserConnection() turns on transparent_reconnection.
+    try (final ServerWrapper authServer = new ServerWrapper(druidMeta);
+         final Connection connection = authServer.getUserConnection()) {
+      final Statement failedStatement = connection.createStatement();
+      Assert.assertThrows(
+          SQLException.class,
+          () -> failedStatement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")
+      );
+
+      // The server closed the connection and cancelled its idle timer.
+      final List<Runnable> timerTasksOfClosedConnection = ImmutableList.copyOf(timerTasks);
+      for (final ScheduledFuture<?> future : timerFutures) {
+        Assert.assertTrue("idle timer of the closed connection is not cancelled", future.isCancelled());
+      }
+
+      // Like a password change that the Broker has now loaded. The client reopens the connection under the same id.
+      credentialsAccepted.set(true);
+      try (final Statement statement = connection.createStatement();
+           final ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) AS cnt FROM druid.foo")) {
+        Assert.assertTrue(resultSet.next());
+      }
+
+      // A request that fetched the connection just before it closed can still schedule a timer that nothing cancels.
+      // Run the closed connection's timer tasks as if one fired. connectionSync() throws NoSuchConnectionException if
+      // they closed the reopened connection.
+      final Meta.ConnectionHandle handle = connection.unwrap(AvaticaConnection.class).handle;
+      timerTasksOfClosedConnection.forEach(Runnable::run);
+      druidMeta.connectionSync(handle, new ConnectionPropertiesImpl());
+
+      // The reopened connection's own idle timer still closes it.
+      timers.finishAllPendingTasks();
+      Assert.assertThrows(
+          NoSuchConnectionException.class,
+          () -> druidMeta.connectionSync(handle, new ConnectionPropertiesImpl())
+      );
     }
     finally {
       exec.shutdown();

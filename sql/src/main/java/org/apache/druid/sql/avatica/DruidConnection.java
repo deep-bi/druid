@@ -219,6 +219,12 @@ public class DruidConnection
       }
     }
 
+    // Cancel the idle timer, so that it does not keep this closed connection in memory until it fires.
+    final Future<?> idleTimer = timeoutFuture.getAndSet(null);
+    if (idleTimer != null) {
+      idleTimer.cancel(false);
+    }
+
     LOG.debug("Connection [%s] closed.", connectionId);
     open = false;
   }
