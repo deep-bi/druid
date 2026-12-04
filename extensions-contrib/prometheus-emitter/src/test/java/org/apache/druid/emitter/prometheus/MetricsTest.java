@@ -19,6 +19,7 @@
 
 package org.apache.druid.emitter.prometheus;
 
+import io.prometheus.client.Counter;
 import io.prometheus.client.Histogram;
 import org.apache.druid.error.DruidException;
 import org.apache.druid.java.util.common.ISE;
@@ -53,6 +54,14 @@ public class MetricsTest
     Assert.assertEquals("druid_service", dims[0]);
     Assert.assertEquals("host_name", dims[1]);
     Assert.assertEquals("server", dims[2]);
+
+    final DimensionsAndCollector persistFailed = metrics.getByName("task/status/persistFailed/count", "overlord");
+    Assert.assertNotNull(persistFailed);
+    Assert.assertTrue(persistFailed.getCollector() instanceof Counter);
+    Assert.assertArrayEquals(
+        new String[]{"dataSource", "druid_service", "host_name", "taskType"},
+        persistFailed.getDimensions()
+    );
   }
 
   @Test

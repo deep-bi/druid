@@ -161,6 +161,10 @@
   "task/run/time": [
     "dataSource"
   ],
+  "task/status/persistFailed/count": [
+    "dataSource",
+    "taskType"
+  ],
   "segment/added/bytes": [
     "dataSource"
   ],
