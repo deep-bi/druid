@@ -58,4 +58,20 @@ public class DimensionConverterTest
     expected.put("type", "groupBy");
     Assert.assertEquals("correct Dimensions", expected.build(), actual.build());
   }
+
+  @Test
+  public void testConvertTaskStatusPersistFailedCount()
+  {
+    final DimensionConverter converter = new DimensionConverter(new ObjectMapper(), null);
+    final ImmutableMap.Builder<String, String> dimensions = ImmutableMap.builder();
+    final StatsDMetric metric = converter.addFilteredUserDims(
+        "overlord",
+        "task/status/persistFailed/count",
+        ImmutableMap.of("dataSource", "wiki", "taskType", "index_kafka", "taskId", "task-1"),
+        dimensions
+    );
+    Assert.assertNotNull(metric);
+    Assert.assertEquals(StatsDMetric.Type.count, metric.type);
+    Assert.assertEquals(ImmutableMap.of("dataSource", "wiki", "taskType", "index_kafka"), dimensions.build());
+  }
 }
