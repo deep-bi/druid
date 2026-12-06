@@ -12,13 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Builds deepbi/druid:<version> from the assets of a deep-bi/druid release, smoke-tests it, pushes it to
-# Docker Hub and moves <major>.<minor>-latest and latest. Release branches call it when a release is
-# published (deepbi-docker-image-on-release.yml). Run it by hand from master to test a draft with
-# dry_run, or to publish a release that has no image yet. A backfill can turn off update_latest, which
-# leaves latest where it is. A version tag that exists on Docker Hub is never rebuilt or replaced. The
-# publish job reads the release again before it pushes, and the floating tags follow the releases GitHub
-# lists at that moment.
+# Builds deepbi/druid:<version> for linux/amd64 and linux/arm64 from the assets of a deep-bi/druid
+# release, smoke-tests each platform on a runner of its own architecture, pushes the image index to
+# Docker Hub and moves <major>.<minor>-latest and latest. Nothing is pushed unless both platforms pass.
+# Release branches call it when a release is published (deepbi-docker-image-on-release.yml). Run it by
+# hand from master to test a draft with dry_run, or to publish a release that has no image yet. A
+# backfill can turn off update_latest, which leaves latest where it is. A version tag that exists on
+# Docker Hub is never rebuilt or replaced. The publish job reads the release again before it pushes, and
+# the floating tags follow the releases GitHub lists at that moment.
 
 name: "Deepbi Docker Image"
 
@@ -80,6 +81,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
       image_exists: ${{ steps.release.outputs.image_exists }}
     env:
       SRC_DIR: ${{ github.workspace }}/src
@@ -118,14 +120,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash "${SCRIPTS}/prepare-context.sh"
 
+      # The linux/arm64 image builds and runs its checks under emulation on this runner.
+      - name: Set up QEMU
+        if: steps.release.outputs.image_exists != 'true'
+        uses: docker/setup-qemu-action@v4
+        with:
+          # A version tag rather than the default latest, so a new binfmt release reaches the build only
+          # through a change here.
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68
+          platforms: arm64
+
       # Writes the OCI archive that gets published, pushes it to a throwaway registry on the runner and
-      # pulls it back by digest, so the smoke test runs the exact image that gets published.
+      # pulls each platform back by digest, so the smoke tests run the exact image that gets published.
       - name: Build the image
         if: steps.release.outputs.image_exists != 'true'
         run: bash "${SCRIPTS}/build-image.sh"
 
-      - name: Smoke-test the image
+      - name: Smoke-test the linux/amd64 image
         if: steps.release.outputs.image_exists != 'true'
+        env:
+          PLATFORM: linux/amd64
         run: bash "${SCRIPTS}/smoke-test.sh"
 
       # The build step started the registry already, unless Docker Hub has the image and nothing was built.
@@ -156,18 +170,21 @@ jobs:
             ${{ runner.temp }}/docker-image/assets-evidence.json
             ${{ runner.temp }}/docker-image/dedupe.json
             ${{ runner.temp }}/docker-image/build.json
-            ${{ runner.temp }}/docker-image/smoke.json
-            ${{ runner.temp }}/docker-image/file-differences.txt
+            ${{ runner.temp }}/docker-image/smoke-amd64.json
+            ${{ runner.temp }}/docker-image/file-differences-amd64.txt
             ${{ runner.temp }}/docker-image/publish.json
             ${{ runner.temp }}/docker-image/floating.json
             ${{ runner.temp }}/docker-image/evidence.json
             ${{ runner.temp }}/docker-image/expected-extensions.txt
-            ${{ runner.temp }}/docker-image/compose-logs.txt
+            ${{ runner.temp }}/docker-image/expected-files.sha256
+            ${{ runner.temp }}/docker-image/wikipedia-index.json
+            ${{ runner.temp }}/docker-image/compose-logs-amd64.txt
           retention-days: 90
           if-no-files-found: ignore
 
+      # The linux/arm64 smoke test needs the image in a dry run too.
       - name: Upload the tested image
-        if: ${{ !inputs.dry_run && steps.release.outputs.image_exists != 'true' }}
+        if: steps.release.outputs.image_exists != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: docker-image-${{ inputs.release_tag }}
@@ -176,10 +193,98 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # Runs the smoke test of the linux/arm64 image natively, on an arm64 runner, with the image the build job
+  # tested.
+  smoke-test-arm64:
+    name: Smoke-test linux/arm64
+    needs: build-test
+    if: needs.build-test.outputs.image_exists != 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      SRC_DIR: ${{ github.workspace }}/src
+      PLATFORM: linux/arm64
+    steps:
+      - name: Check out the workflow scripts
+        id: ci
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository || github.repository }}
+          ref: ${{ job.workflow_sha || 'master' }}
+          path: ci
+          sparse-checkout: .github
+          persist-credentials: false
+
+      # The compose file, its environment and the query files of the release.
+      - name: Check out the release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-test.outputs.commit }}
+          path: src
+          sparse-checkout: |
+            distribution/docker
+            .github/resources
+          persist-credentials: false
+
+      - name: Download the build results
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image-build-${{ inputs.release_tag }}
+          path: ${{ runner.temp }}/build-results
+
+      # Only what the smoke test reads, so the summary of this job shows its own tests and nothing the
+      # build job did after its build.
+      - name: Collect the smoke test inputs
+        run: |
+          mkdir -p "${RUNNER_TEMP}/docker-image"
+          for file in release.json build.json expected-extensions.txt expected-files.sha256 wikipedia-index.json; do
+            cp "${RUNNER_TEMP}/build-results/${file}" "${RUNNER_TEMP}/docker-image/"
+          done
+
+      - name: Download the tested image
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image-${{ inputs.release_tag }}
+          path: ${{ runner.temp }}/docker-image
+
+      # The archive is not needed once the engine holds the image, and the smoke test needs the disk space.
+      - name: Load the linux/arm64 image
+        run: |
+          bash "${SCRIPTS}/load-candidate.sh"
+          rm "${RUNNER_TEMP}/docker-image/image.oci.tar"
+
+      - name: Smoke-test the linux/arm64 image
+        run: bash "${SCRIPTS}/smoke-test.sh"
+
+      - name: Write the summary
+        if: always() && steps.ci.outcome == 'success'
+        env:
+          STAGE: Smoke test on linux/arm64
+        run: bash "${SCRIPTS}/summary.sh"
+
+      - name: Upload the test results
+        if: always() && steps.ci.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image-smoke-arm64-${{ inputs.release_tag }}
+          path: |
+            ${{ runner.temp }}/docker-image/smoke-arm64.json
+            ${{ runner.temp }}/docker-image/file-differences-arm64.txt
+            ${{ runner.temp }}/docker-image/compose-logs-arm64.txt
+          retention-days: 90
+          if-no-files-found: ignore
+
   publish:
     name: Publish
-    needs: build-test
-    if: ${{ !inputs.dry_run }}
+    needs: [build-test, smoke-test-arm64]
+    # When Docker Hub has the version already, nothing is built, the arm64 smoke test is skipped and this
+    # job only moves the floating tags. A skipped need skips a job unless its condition checks the results
+    # itself, as this one does.
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.build-test.result == 'success'
+      && (needs.smoke-test-arm64.result == 'success' || needs.build-test.outputs.image_exists == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: dockerhub
@@ -220,6 +325,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: docker-image-${{ inputs.release_tag }}
+          path: ${{ runner.temp }}/docker-image
+
+      - name: Download the linux/arm64 test results
+        if: needs.build-test.outputs.image_exists != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image-smoke-arm64-${{ inputs.release_tag }}
           path: ${{ runner.temp }}/docker-image
 
       - name: Log in to Docker Hub

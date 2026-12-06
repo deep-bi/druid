@@ -30,6 +30,10 @@ MANIFEST_ACCEPT='application/vnd.oci.image.index.v1+json,application/vnd.docker.
 LOCAL_REGISTRY=localhost:5000
 LOCAL_REGISTRY_CONTAINER=deepbi-docker-registry
 
+# Every image is an image index with these platforms. Each one is smoke-tested on a runner of its own
+# architecture.
+IMAGE_PLATFORMS=(linux/amd64 linux/arm64)
+
 log() {
   echo "$*" >&2
 }
@@ -256,6 +260,91 @@ PY
 # image_digest <image reference>: prints the digest the reference resolves to right now.
 image_digest() {
   docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r '.digest'
+}
+
+# platform_arch <platform>: prints the architecture of one of IMAGE_PLATFORMS, for file names such as
+# smoke-arm64.json, or fails for any other platform.
+platform_arch() {
+  local platform
+  for platform in "${IMAGE_PLATFORMS[@]}"; do
+    if [[ "$1" == "${platform}" ]]; then
+      echo "${platform#*/}"
+      return 0
+    fi
+  done
+  fail "$1 is not an image platform (${IMAGE_PLATFORMS[*]})"
+}
+
+# engine_platform: prints the platform of the Docker engine, for example linux/amd64.
+engine_platform() {
+  docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
+}
+
+# oci_archive_file <archive> <path>: prints a file of an OCI archive.
+oci_archive_file() {
+  tar -xOf "$1" "$2" 2> /dev/null || tar -xOf "$1" "./$2"
+}
+
+# oci_archive_images <archive>: prints what the OCI archive of a build holds as JSON: {index_digest,
+# platforms: [{platform, manifest_digest, config_digest, compressed_size}]}, in the order of
+# IMAGE_PLATFORMS. Fails unless index.json holds exactly one image index, with one OCI image manifest for
+# each of IMAGE_PLATFORMS and nothing else.
+oci_archive_images() {
+  local archive=$1 name top media_type index_digest index found expected platform digest manifest
+  local platforms='[]'
+  name="$(basename "${archive}")"
+  top="$(oci_archive_file "${archive}" index.json)" || fail "Cannot read index.json in ${name}"
+  if [[ "$(jq '.manifests | length' <<< "${top}")" != 1 ]]; then
+    fail "Expected exactly one image in ${name}"
+  fi
+  media_type="$(jq -r '.manifests[0].mediaType' <<< "${top}")"
+  if [[ "${media_type}" != application/vnd.oci.image.index.v1+json ]]; then
+    fail "Expected an image index in ${name}, found ${media_type}"
+  fi
+  index_digest="$(jq -r '.manifests[0].digest' <<< "${top}")"
+  index="$(oci_archive_file "${archive}" "blobs/sha256/${index_digest#sha256:}")" \
+    || fail "${name} has no blob ${index_digest}"
+  # An attestation manifest would show up as the platform unknown/unknown.
+  found="$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(" ")' <<< "${index}")"
+  expected="$(printf '%s\n' "${IMAGE_PLATFORMS[@]}" | LC_ALL=C sort | paste -sd ' ' -)"
+  if [[ "${found}" != "${expected}" ]]; then
+    fail "The image index in ${name} holds ${found:-no images}, expected ${expected}"
+  fi
+  for platform in "${IMAGE_PLATFORMS[@]}"; do
+    digest="$(jq -r --arg platform "${platform}" \
+      '.manifests[] | select("\(.platform.os)/\(.platform.architecture)" == $platform) | .digest' <<< "${index}")"
+    manifest="$(oci_archive_file "${archive}" "blobs/sha256/${digest#sha256:}")" \
+      || fail "${name} has no blob ${digest}"
+    media_type="$(jq -r '.mediaType' <<< "${manifest}")"
+    if [[ "${media_type}" != application/vnd.oci.image.manifest.v1+json ]]; then
+      fail "Expected an OCI image manifest for ${platform} in ${name}, found ${media_type}"
+    fi
+    platforms="$(jq -c --arg platform "${platform}" --arg digest "${digest}" --argjson manifest "${manifest}" '
+      . + [{
+        platform: $platform,
+        manifest_digest: $digest,
+        config_digest: $manifest.config.digest,
+        compressed_size: ([$manifest.layers[].size] | add)
+      }]' <<< "${platforms}")"
+  done
+  jq -n --arg index_digest "${index_digest}" --argjson platforms "${platforms}" \
+    '{index_digest: $index_digest, platforms: $platforms}'
+}
+
+# pull_image <repository>@<manifest digest> <platform> <config digest>: pulls one platform's image by
+# digest and fails unless the engine then holds that image, for that platform. The classic image store
+# reports the config digest as the image ID, the containerd store the manifest digest.
+pull_image() {
+  local reference=$1 platform=$2 config=$3 id pulled
+  docker pull --quiet --platform "${platform}" "${reference}" > /dev/null || fail "Cannot pull ${reference}"
+  id="$(docker image inspect --format '{{.Id}}' "${reference}")" || fail "Cannot inspect ${reference}"
+  if [[ "${id}" != "${config}" && "${id}" != "${reference##*@}" ]]; then
+    fail "The pulled image ${id} is not the ${platform} image with config ${config}"
+  fi
+  pulled="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "${reference}")"
+  if [[ "${pulled}" != "${platform}" ]]; then
+    fail "${reference} is a ${pulled} image, expected ${platform}"
+  fi
 }
 
 # docker_hub_token <repository>: prints an anonymous pull token for a Docker Hub repository.

@@ -15,19 +15,24 @@
 # limitations under the License.
 #--------------------------------------------------------------------
 
-# Smoke-tests the candidate image. It first compares the image content with the release assets, then
-# starts the release's own distribution/docker/docker-compose.yml with the candidate in place of
-# apache/druid, ingests the wikipedia sample and runs the native, SQL and MSQ checks of test_dist.sh with
-# the query files of the release commit. Two contrib extensions are loaded on top of the line's load list
-# to show that the contrib extensions load, not only that they are present.
+# Smoke-tests the candidate image of one platform on an engine of that platform, so nothing runs under
+# emulation. It first compares the image content with the release assets, then starts the release's own
+# distribution/docker/docker-compose.yml with the candidate in place of apache/druid, ingests the
+# wikipedia sample and runs the native, SQL and MSQ checks of test_dist.sh with the query files of the
+# release commit. Two contrib extensions are loaded on top of the line's load list to show that the
+# contrib extensions load, not only that they are present.
 #
 # Environment:
 #   SRC_DIR         checkout of the release commit
 #   WORK_DIR        working directory with release.json, build.json and the prepare-context.sh output
+#   PLATFORM        platform of the image to test, one of IMAGE_PLATFORMS (default linux/amd64). The
+#                   engine must have the same platform, and must hold the image: build-image.sh pulls it
+#                   on the build runner, load-candidate.sh on any other.
 #   POSTGRES_IMAGE  metadata store image for the test (default postgres:17.6). The 31.x and 34.x compose
 #                   files use postgres:latest, and PostgreSQL 18 images refuse their volume layout.
 #
-# Writes smoke.json and file-differences.txt to WORK_DIR, and compose-logs.txt when the compose test fails.
+# Writes smoke-<arch>.json and file-differences-<arch>.txt to WORK_DIR, for example smoke-arm64.json, and
+# compose-logs-<arch>.txt when the compose test fails.
 
 set -euo pipefail
 
@@ -37,12 +42,18 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SRC_DIR="${SRC_DIR:?SRC_DIR is not set}"
 WORK_DIR="${WORK_DIR:-${RUNNER_TEMP:?RUNNER_TEMP is not set}/docker-image}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:17.6}"
+PLATFORM="${PLATFORM:-linux/amd64}"
+arch="$(platform_arch "${PLATFORM}")"
 
 version="$(jq -r '.version' "${WORK_DIR}/release.json")"
-image="$(jq -r '.candidate' "${WORK_DIR}/build.json")"
+image="$(jq -r --arg platform "${PLATFORM}" '.platforms[] | select(.platform == $platform) | .candidate' \
+  "${WORK_DIR}/build.json")"
+if [[ -z "${image}" ]]; then
+  fail "build.json has no ${PLATFORM} image"
+fi
 compose_dir="${SRC_DIR}/distribution/docker"
 project=deepbi-docker-smoke
-results="${WORK_DIR}/smoke-results.jsonl"
+results="${WORK_DIR}/smoke-results-${arch}.jsonl"
 : > "${results}"
 
 # Contrib extensions added to the load list, with the Guice module each one registers.
@@ -74,11 +85,11 @@ finish() {
   local status=$?
   if [[ "${compose_started}" == true ]]; then
     if (( status != 0 )); then
-      dc logs --no-color --timestamps > "${WORK_DIR}/compose-logs.txt" 2>&1 || true
+      dc logs --no-color --timestamps > "${WORK_DIR}/compose-logs-${arch}.txt" 2>&1 || true
     fi
     dc down --volumes --remove-orphans > /dev/null 2>&1 || true
   fi
-  jq -s '.' "${results}" > "${WORK_DIR}/smoke.json" || true
+  jq -s '.' "${results}" > "${WORK_DIR}/smoke-${arch}.json" || true
   exit "${status}"
 }
 trap finish EXIT
@@ -103,7 +114,16 @@ sql() {
     -d "$(jq -cn --arg query "$1" '{query: $query}')"
 }
 
-# 1. Image content
+# 1. Platform
+
+engine="$(engine_platform)"
+if [[ "${engine}" != "${PLATFORM}" ]]; then
+  failed "Platform" "the ${PLATFORM} image needs a ${PLATFORM} engine for this test, this one is ${engine}"
+fi
+machine="$(docker run --rm --entrypoint uname "${image}" -m)"
+passed "Platform" "the ${PLATFORM} image runs on a ${engine} engine, uname -m reports ${machine}"
+
+# 2. Image content
 
 image_extensions="$(docker run --rm --entrypoint sh "${image}" -c 'ls -1 /opt/druid/extensions' | LC_ALL=C sort)"
 missing="$(LC_ALL=C comm -23 "${WORK_DIR}/expected-extensions.txt" <(echo "${image_extensions}"))"
@@ -115,15 +135,15 @@ passed "Extensions" "all $(wc -l < "${WORK_DIR}/expected-extensions.txt") extens
 # shellcheck disable=SC2016 # $f is expanded by the shell inside the container
 docker run --rm --entrypoint sh "${image}" -c \
   'cd /opt/druid && find . ! -path "./var/*" \( -type f -o -type l \) | while IFS= read -r f; do sha256sum "$f"; done' \
-  | LC_ALL=C sort -k2 > "${WORK_DIR}/image-files.sha256"
-compare_checksums "${WORK_DIR}/expected-files.sha256" "${WORK_DIR}/image-files.sha256" \
-  > "${WORK_DIR}/file-differences.txt"
-if [[ -s "${WORK_DIR}/file-differences.txt" ]]; then
-  failed "Files" "$(wc -l < "${WORK_DIR}/file-differences.txt") paths in /opt/druid don't match the release assets: $(head -5 "${WORK_DIR}/file-differences.txt" | paste -sd ';' - | sed 's/;/; /g')"
+  | LC_ALL=C sort -k2 > "${WORK_DIR}/image-files-${arch}.sha256"
+differences="${WORK_DIR}/file-differences-${arch}.txt"
+compare_checksums "${WORK_DIR}/expected-files.sha256" "${WORK_DIR}/image-files-${arch}.sha256" > "${differences}"
+if [[ -s "${differences}" ]]; then
+  failed "Files" "$(wc -l < "${differences}") paths in /opt/druid don't match the release assets: $(head -5 "${differences}" | paste -sd ';' - | sed 's/;/; /g')"
 fi
-passed "Files" "$(wc -l < "${WORK_DIR}/image-files.sha256") files in /opt/druid match the release assets and the Dockerfile's jar links"
+passed "Files" "$(wc -l < "${WORK_DIR}/image-files-${arch}.sha256") files in /opt/druid match the release assets and the Dockerfile's jar links"
 
-# 2. Compose stack
+# 3. Compose stack
 
 load_list="$(sed -n 's/^druid_extensions_loadList=//p' "${compose_dir}/environment")"
 if ! jq -e 'type == "array"' <<< "${load_list}" > /dev/null 2>&1; then
