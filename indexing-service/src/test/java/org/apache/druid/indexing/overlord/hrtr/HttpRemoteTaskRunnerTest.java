@@ -49,6 +49,7 @@ import org.apache.druid.indexing.overlord.config.HttpRemoteTaskRunnerConfig;
 import org.apache.druid.indexing.overlord.setup.DefaultWorkerBehaviorConfig;
 import org.apache.druid.indexing.worker.TaskAnnouncement;
 import org.apache.druid.indexing.worker.Worker;
+import org.apache.druid.indexing.worker.WorkerHistoryItem;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
@@ -56,6 +57,8 @@ import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.concurrent.Execs;
 import org.apache.druid.java.util.emitter.EmittingLogger;
 import org.apache.druid.java.util.http.client.HttpClient;
+import org.apache.druid.java.util.metrics.StubServiceEmitter;
+import org.apache.druid.query.DruidMetrics;
 import org.apache.druid.segment.TestHelper;
 import org.apache.druid.server.DruidNode;
 import org.apache.druid.server.coordination.ChangeRequestHttpSyncer;
@@ -572,6 +575,165 @@ public class HttpRemoteTaskRunnerTest
 
     Assert.assertEquals(2, taskRunner.getKnownTasks().size());
 
+  }
+
+  /**
+   * Simulates a restart of the Overlord, which rediscovers a running task without its Task object, and then a
+   * restart of the worker, which no longer runs that task. The Overlord must fail the task after the worker's
+   * first sync instead of keeping it RUNNING.
+   */
+  @Test(timeout = 60_000L)
+  public void testRediscoveredTaskFailsIfWorkerRestartsWithoutIt() throws Exception
+  {
+    final TestDruidNodeDiscovery druidNodeDiscovery = new TestDruidNodeDiscovery();
+    final DruidNodeDiscoveryProvider druidNodeDiscoveryProvider = EasyMock.createMock(DruidNodeDiscoveryProvider.class);
+    EasyMock.expect(druidNodeDiscoveryProvider.getForService(WorkerNodeService.DISCOVERY_SERVICE_KEY))
+            .andReturn(druidNodeDiscovery);
+    EasyMock.replay(druidNodeDiscoveryProvider);
+
+    final ConcurrentMap<String, CustomFunction> workerHolders = new ConcurrentHashMap<>();
+
+    final Task task = NoopTask.create();
+
+    final TaskStorage taskStorageMock = EasyMock.createStrictMock(TaskStorage.class);
+    EasyMock.expect(taskStorageMock.getStatus(task.getId())).andReturn(Optional.of(TaskStatus.running(task.getId())));
+    EasyMock.replay(taskStorageMock);
+
+    final StubServiceEmitter emitter = new StubServiceEmitter();
+
+    final HttpRemoteTaskRunner taskRunner = new HttpRemoteTaskRunner(
+        TestHelper.makeJsonMapper(),
+        new HttpRemoteTaskRunnerConfig()
+        {
+          @Override
+          public int getPendingTasksRunnerNumThreads()
+          {
+            return 3;
+          }
+        },
+        EasyMock.createNiceMock(HttpClient.class),
+        DSuppliers.of(new AtomicReference<>(DefaultWorkerBehaviorConfig.defaultConfig())),
+        new NoopProvisioningStrategy<>(),
+        druidNodeDiscoveryProvider,
+        taskStorageMock,
+        EasyMock.createNiceMock(CuratorFramework.class),
+        new IndexerZkConfig(new ZkPathsConfig(), null, null, null, null),
+        emitter
+    )
+    {
+      @Override
+      protected WorkerHolder createWorkerHolder(
+          ObjectMapper smileMapper,
+          HttpClient httpClient,
+          HttpRemoteTaskRunnerConfig config,
+          ScheduledExecutorService workersSyncExec,
+          WorkerHolder.Listener listener,
+          Worker worker,
+          List<TaskAnnouncement> knownAnnouncements
+      )
+      {
+        if (workerHolders.containsKey(worker.getHost())) {
+          return workerHolders.get(worker.getHost()).apply(
+              smileMapper,
+              httpClient,
+              config,
+              workersSyncExec,
+              listener,
+              worker,
+              knownAnnouncements
+          );
+        } else {
+          throw new ISE("No WorkerHolder for [%s].", worker.getHost());
+        }
+      }
+    };
+
+    taskRunner.start();
+
+    final DiscoveryDruidNode druidNode = new DiscoveryDruidNode(
+        new DruidNode("service", "host", false, 1234, null, true, false),
+        NodeRole.MIDDLE_MANAGER,
+        ImmutableMap.of(
+            WorkerNodeService.DISCOVERY_SERVICE_KEY, new WorkerNodeService("ip1", 2, "0", WorkerConfig.DEFAULT_CATEGORY)
+        )
+    );
+
+    final AtomicInteger ticks = new AtomicInteger();
+    workerHolders.put(
+        "host:1234",
+        (mapper, httpClient, config, exec, listener, worker, knownAnnouncements) -> createWorkerHolder(
+            mapper,
+            httpClient,
+            config,
+            exec,
+            listener,
+            worker,
+            knownAnnouncements,
+            ImmutableList.of(
+                TaskAnnouncement.create(
+                    task,
+                    TaskStatus.running(task.getId()),
+                    TaskLocation.create("host", 1234, 1235)
+                )
+            ),
+            ImmutableMap.of(),
+            ticks,
+            ImmutableSet.of()
+        )
+    );
+
+    druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(druidNode));
+
+    while (ticks.get() < 1) {
+      Thread.sleep(100);
+    }
+
+    EasyMock.verify(taskStorageMock);
+    emitter.verifyEmitted(
+        HttpRemoteTaskRunner.TASK_DISCOVERED_COUNT,
+        ImmutableMap.of(DruidMetrics.TASK_ID, task.getId()),
+        1
+    );
+    Assert.assertEquals(task.getId(), Iterables.getOnlyElement(taskRunner.getRunningTasks()).getTaskId());
+
+    druidNodeDiscovery.getListeners().get(0).nodesRemoved(ImmutableList.of(druidNode));
+
+    final AtomicReference<WorkerHolder> restartedWorker = new AtomicReference<>();
+    workerHolders.put(
+        "host:1234",
+        (mapper, httpClient, config, exec, listener, worker, knownAnnouncements) -> {
+          restartedWorker.set(
+              createWorkerHolder(
+                  mapper,
+                  httpClient,
+                  config,
+                  exec,
+                  listener,
+                  worker,
+                  knownAnnouncements,
+                  ImmutableList.of(),
+                  ImmutableMap.of(),
+                  new AtomicInteger(),
+                  ImmutableSet.of()
+              )
+          );
+          return restartedWorker.get();
+        }
+    );
+
+    druidNodeDiscovery.getListeners().get(0).nodesAdded(ImmutableList.of(druidNode));
+
+    // The restarted worker no longer runs the task, so its first sync reports no tasks.
+    restartedWorker.get().createSyncListener().fullSync(ImmutableList.of(new WorkerHistoryItem.Metadata(false)));
+
+    Assert.assertTrue(taskRunner.getRunningTasks().isEmpty());
+    final TaskStatus status = Iterables.getOnlyElement(taskRunner.getCompletedTasks()).getResult().get();
+    Assert.assertEquals(task.getId(), status.getId());
+    Assert.assertEquals(TaskState.FAILED, status.getStatusCode());
+    Assert.assertEquals(
+        "This task disappeared on the worker where it was assigned. See overlord logs for more details.",
+        status.getErrorMsg()
+    );
   }
 
   @Test(timeout = 60_000L)
