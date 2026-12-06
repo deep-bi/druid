@@ -21,11 +21,15 @@
 package org.apache.druid.indexing.overlord;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import org.apache.druid.indexer.TaskLocation;
+import org.apache.druid.indexer.TaskStatus;
 import org.apache.druid.indexing.common.task.IndexTask;
 import org.apache.druid.indexing.common.task.Task;
 import org.apache.druid.indexing.common.task.TaskResource;
 import org.apache.druid.indexing.common.task.batch.parallel.ParallelIndexSupervisorTask;
+import org.apache.druid.indexing.worker.TaskAnnouncement;
 import org.apache.druid.indexing.worker.Worker;
 import org.apache.druid.indexing.worker.config.WorkerConfig;
 import org.apache.druid.jackson.DefaultObjectMapper;
@@ -272,6 +276,46 @@ public class ImmutableWorkerInfoTest
 
     // Satisifies parallel index and total index slot constraints but cannot run due availability
     Assert.assertFalse(workerInfo.canRunTask(grp1Task, 0.3));
+  }
+
+  @Test
+  public void test_fromWorkerAnnouncements_announcementWithoutTaskType_serializes() throws Exception
+  {
+    // HttpRemoteTaskRunner announces tasks that it rediscovered after an Overlord restart without a task type,
+    // until the worker's first sync replaces those announcements.
+    final TaskAnnouncement withoutType = TaskAnnouncement.create(
+        "task1",
+        null,
+        null,
+        TaskStatus.running("task1"),
+        TaskLocation.unknown(),
+        null
+    );
+    final TaskAnnouncement withType = TaskAnnouncement.create(
+        "task2",
+        IndexTask.TYPE,
+        null,
+        TaskStatus.running("task2"),
+        TaskLocation.unknown(),
+        "wiki"
+    );
+    final ImmutableWorkerInfo workerInfo = ImmutableWorkerInfo.fromWorkerAnnouncements(
+        new Worker("http", "testWorker", "192.0.0.1", 10, "v1", WorkerConfig.DEFAULT_CATEGORY),
+        ImmutableMap.of("task1", withoutType, "task2", withType),
+        DateTimes.of("2015-01-01T01:01:01Z"),
+        null
+    );
+
+    final ObjectMapper mapper = new DefaultObjectMapper();
+    final ImmutableWorkerInfo serde = mapper.readValue(
+        mapper.writeValueAsString(workerInfo),
+        ImmutableWorkerInfo.class
+    );
+    Assert.assertEquals(workerInfo, serde);
+
+    Assert.assertEquals(2, workerInfo.getCurrCapacityUsed());
+    Assert.assertEquals(ImmutableSet.of("task1", "task2"), workerInfo.getRunningTasks());
+    Assert.assertEquals(ImmutableMap.of(IndexTask.TYPE, 1), workerInfo.getCurrCapacityUsedByTaskType());
   }
 
   private void assertEqualsAndHashCode(ImmutableWorkerInfo o1, ImmutableWorkerInfo o2, boolean shouldMatch)
