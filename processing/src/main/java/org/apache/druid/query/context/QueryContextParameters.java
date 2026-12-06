@@ -24,6 +24,7 @@ import org.apache.druid.data.input.impl.DimensionsSpec;
 import org.apache.druid.frame.FrameType;
 import org.apache.druid.java.util.common.DateTimes;
 import org.apache.druid.java.util.common.HumanReadableBytes;
+import org.apache.druid.java.util.common.HumanReadableDuration;
 import org.apache.druid.java.util.common.IAE;
 import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
@@ -31,6 +32,7 @@ import org.apache.druid.query.BadQueryContextException;
 import org.apache.druid.query.CloneQueryMode;
 import org.apache.druid.query.ExecutionMode;
 import org.apache.druid.query.JoinAlgorithm;
+import org.apache.druid.query.Order;
 import org.apache.druid.query.QueryContexts;
 import org.apache.druid.query.ResultSerializationMode;
 import org.apache.druid.query.context.QueryContextParameter.Visibility;
@@ -54,30 +56,34 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/// Central catalog of query context parameter descriptors.
-///
-/// Define user-facing metadata here, including descriptions, default values, constraints,
-/// applicability, and introduction versions. The
-/// {@link org.apache.druid.query.context.docs.ParameterDocumentationGenerator} generates a table row
-/// for every public parameter wherever a managed document has a marker for it.
-///
-/// Descriptors are grouped into the sections below, each wrapped in `// region` and `// endregion` comments.
-/// IDEs can fold the sections and list them for navigation, such as IntelliJ's Navigate > Custom Folding.
-///
-/// - General query parameters
-/// - SQL planner parameters
-/// - GroupBy query parameters
-/// - Scan, search and timeseries query parameters
-/// - MSQ and Dart parameters
-/// - Other query context parameters
-///
-/// When adding or changing a descriptor, including introducing a new parameter, run this command
-/// from the repository root to regenerate the checked-in documentation. The default Maven mode
-/// verifies that the generated documentation is up to date.
-///
-/// ```shell
-/// mvn -ntp -pl processing -am -Pskip-static-checks -Dweb.console.skip=true -DskipTests -Dquery.context.docs.mode=generate -T1C process-classes
-/// ```
+/**
+ * Central catalog of query context parameter descriptors.
+ *
+ * <p>Define user-facing metadata here, including descriptions, default values, constraints,
+ * applicability, and introduction versions. The
+ * {@link org.apache.druid.query.context.docs.ParameterDocumentationGenerator} generates a table row
+ * for every public parameter wherever a managed document has a marker for it.
+ *
+ * <p>Descriptors are grouped into the sections below, each wrapped in {@code // region} and {@code // endregion} comments.
+ * IDEs can fold the sections and list them for navigation, such as IntelliJ's Navigate &gt; Custom Folding.
+ *
+ * <ul>
+ *   <li>General query parameters</li>
+ *   <li>SQL planner parameters</li>
+ *   <li>GroupBy query parameters</li>
+ *   <li>Scan, search and timeseries query parameters</li>
+ *   <li>MSQ and Dart parameters</li>
+ *   <li>Other query context parameters</li>
+ * </ul>
+ *
+ * <p>When adding or changing a descriptor, including introducing a new parameter, run this command
+ * from the repository root to regenerate the checked-in documentation. The default Maven mode
+ * verifies that the generated documentation is up to date.
+ *
+ * <pre>{@code
+ * mvn -ntp -pl processing -am -Pskip-static-checks -Dweb.console.skip=true -DskipTests -Dquery.context.docs.mode=generate -T1C process-classes
+ * }</pre>
+ */
 public final class QueryContextParameters
 {
   // region General query parameters
@@ -96,7 +102,6 @@ public final class QueryContextParameters
 
   public static final QueryContextParameter<Boolean> FINALIZE = booleanParameter("finalize")
       .since("0.1.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
-      .defaultDescription("`N/A`")
       .description(
           """
           Flag indicating whether to "finalize" aggregation results.
@@ -114,13 +119,7 @@ public final class QueryContextParameters
           """
           Query priority.
           Queries with higher priority get precedence for computational resources.
-          """
-      )
-      .defaultDescription(
-          """
-          The default priority is one of the following: <ul><li>Value of `priority` in the query context, if
-          set</li><li>The value of the runtime property `druid.query.default.context.priority`, if set and
-          not null</li><li>`0` if the priority is not set in the query context or runtime properties</li></ul>
+          A cluster-wide default value for this query context can be specified via `druid.query.default.context.priority`.
           """
       )
       .build();
@@ -133,19 +132,21 @@ public final class QueryContextParameters
           See [Broker configuration](../configuration/index.md#broker) for more details.
           """
       )
-      .defaultDescription("`null`")
       .build();
 
-  public static final QueryContextParameter<Long> TIMEOUT = longParameter("timeout")
+  public static final QueryContextParameter<Long> TIMEOUT = durationParameter("timeout")
       .since("0.6.122").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
       .description(
           """
-          Query timeout in millis, beyond which unfinished queries will be cancelled.
+          Query timeout, beyond which unfinished queries are cancelled.
+          Accepts a number of milliseconds or a [human-readable duration](../configuration/human-readable-duration.md),
+          such as `30s` or `PT30S`.
           0 timeout means `no timeout` (up to the server-side maximum query timeout, `druid.server.http.maxQueryTimeout`).
           To set the default timeout and maximum timeout, see [Broker configuration](../configuration/index.md#broker).
           """
       )
-      .defaultDescription("`druid.server.http.defaultQueryTimeout`")
+      .constraint(Range.closedRange(0L, Long.MAX_VALUE))
+      .defaultValue(DefaultValue.fromProperty("druid.server.http.defaultQueryTimeout"))
       .build();
 
   public static final QueryContextParameter<Long> PER_SEGMENT_TIMEOUT =
@@ -160,7 +161,6 @@ public final class QueryContextParameters
               A cluster-wide default value for this query context can be specified via `druid.query.default.context.perSegmentTimeout`.
               """
           )
-          .defaultDescription("`null`")
           .build();
 
   public static final QueryContextParameter<Long> MAX_SCATTER_GATHER_BYTES =
@@ -173,7 +173,7 @@ public final class QueryContextParameters
               See [Broker configuration](../configuration/index.md#broker) for more details.
               """
           )
-          .defaultDescription("`druid.server.http.maxScatterGatherBytes`")
+          .defaultValue(DefaultValue.fromProperty("druid.server.http.maxScatterGatherBytes"))
           .build();
 
   public static final QueryContextParameter<Long> MAX_QUEUED_BYTES =
@@ -186,7 +186,7 @@ public final class QueryContextParameters
               Zero means disabled.
               """
           )
-          .defaultDescription("`druid.broker.http.maxQueuedBytes`")
+          .defaultValue(DefaultValue.fromProperty("druid.broker.http.maxQueuedBytes"))
           .build();
 
   public static final QueryContextParameter<Long> DEFAULT_TIMEOUT = longParameter("defaultTimeout")
@@ -223,7 +223,7 @@ public final class QueryContextParameters
               See [Broker configuration](../configuration/index.md#broker) for more details.
               """
           )
-          .defaultDescription("`druid.processing.merge.initialYieldNumRows`")
+          .defaultValue(DefaultValue.fromProperty("druid.processing.merge.initialYieldNumRows"))
           .build();
 
   public static final QueryContextParameter<Integer> PARALLEL_MERGE_SMALL_BATCH_ROWS =
@@ -235,7 +235,7 @@ public final class QueryContextParameters
               See [Broker configuration](../configuration/index.md#broker) for more details.
               """
           )
-          .defaultDescription("`druid.processing.merge.smallBatchNumRows`")
+          .defaultValue(DefaultValue.fromProperty("druid.processing.merge.smallBatchNumRows"))
           .build();
 
   public static final QueryContextParameter<Integer> PARALLEL_MERGE_PARALLELISM =
@@ -247,7 +247,7 @@ public final class QueryContextParameters
               See [Broker configuration](../configuration/index.md#broker) for more details.
               """
           )
-          .defaultDescription("`druid.processing.merge.parallelism`")
+          .defaultValue(DefaultValue.fromProperty("druid.processing.merge.parallelism"))
           .build();
 
   public static final QueryContextParameter<QueryContexts.Vectorize> VECTORIZE =
@@ -260,6 +260,7 @@ public final class QueryContextParameters
               Possible values are `false` (disabled), `true` (enabled if possible, disabled otherwise, on a per-segment basis), and `force` (enabled, and query types that support vectorization will fail if they cannot be vectorized).
               The `"force"` setting is meant to aid in testing, and is not generally useful in production (since real-time segments can never be processed with vectorized execution, any queries on real-time data will fail).
               This will override `druid.query.default.context.vectorize` if it's set.
+              See [Vectorization](../querying/vectorization.md) for the requirements a query must meet to run vectorized.
               """
           )
           .build();
@@ -295,10 +296,10 @@ public final class QueryContextParameters
           .description(
               """
               Upper limit on the number of rows a subquery can generate.
-              See [Broker configuration](../configuration/index.md#broker) and [subquery guardrails](../configuration/index.md#Guardrails for materialization of subqueries) for more details.
+              See [Broker configuration](../configuration/index.md#broker) and [subquery guardrails](../configuration/index.md#guardrails-for-materialization-of-subqueries) for more details.
               """
           )
-          .defaultDescription("`druid.server.http.maxSubqueryRows`")
+          .defaultValue(DefaultValue.fromProperty("druid.server.http.maxSubqueryRows"))
           .build();
 
   /**
@@ -314,24 +315,23 @@ public final class QueryContextParameters
           .description(
               """
               Upper limit on the number of bytes a subquery can generate.
-              Accepts `auto`, `disabled`, or a non-negative number of bytes.
-              See [Broker configuration](../configuration/index.md#broker) and [subquery guardrails](../configuration/index.md#Guardrails for materialization of subqueries) for more details.
+              Accepts `auto`, `disabled`, or a non-negative number of bytes, which can be a [human-readable number](../configuration/human-readable-byte.md) such as `256 MiB`.
+              See [Broker configuration](../configuration/index.md#broker) and [subquery guardrails](../configuration/index.md#guardrails-for-materialization-of-subqueries) for more details.
               """
           )
-          .defaultDescription("`druid.server.http.maxSubqueryBytes`")
+          .defaultValue(DefaultValue.fromProperty("druid.server.http.maxSubqueryBytes"))
           .build();
 
   public static final QueryContextParameter<Boolean> USE_NESTED_FOR_UNKNOWN_TYPE_IN_SUBQUERY =
       booleanParameter("useNestedForUnknownTypeInSubquery")
           .since("27.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
-          .defaultValue(false)
           .description(
               """
               If true, when the Broker materializes subquery results as frames to enforce `maxSubqueryBytes`,
               it serializes columns of unknown type as nested JSON instead of failing to materialize them.
               """
           )
-          .defaultDescription("`druid.server.http.useNestedForUnknownTypeInSubquery`")
+          .defaultValue(DefaultValue.fromProperty("druid.server.http.useNestedForUnknownTypeInSubquery"))
           .build();
 
   public static final QueryContextParameter<Boolean> ENABLE_JOIN_FILTER_PUSH_DOWN =
@@ -472,7 +472,7 @@ public final class QueryContextParameters
               If false, the query fails instead.
               """
           )
-          .defaultDescription("`false`")
+          .defaultValue(false)
           .build();
 
   public static final QueryContextParameter<Boolean> USE_CACHE = booleanParameter("useCache")
@@ -513,7 +513,7 @@ public final class QueryContextParameters
 
   public static final QueryContextParameter<Boolean> SET_PROCESSING_THREAD_NAMES =
       booleanParameter("setProcessingThreadNames")
-          .since("24.0.0").query(Query.JSON).engine(Engine.NATIVE)
+          .since("24.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .defaultValue(false)
           .description(
               """
@@ -545,7 +545,6 @@ public final class QueryContextParameters
               See [Router strategies](../design/router.md#router-strategies) for more details.
               """
           )
-          .defaultDescription("`null`")
           .build();
 
   public static final QueryContextParameter<Boolean> POPULATE_CACHE =
@@ -580,14 +579,14 @@ public final class QueryContextParameters
       booleanParameter("serializeDateTimeAsLong")
           .since("0.10.1").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .description("If true, DateTime is serialized as long in the result returned by Broker and the data transportation between Broker and compute process")
-          .defaultDescription("`false`")
+          .defaultValue(false)
           .build();
 
   public static final QueryContextParameter<Boolean> SERIALIZE_DATE_TIME_AS_LONG_INNER =
       booleanParameter("serializeDateTimeAsLongInner")
           .since("0.10.1").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .description("If true, DateTime is serialized as long in the data transportation between Broker and compute process")
-          .defaultDescription("`false`")
+          .defaultValue(false)
           .build();
 
   public static final QueryContextParameter<Integer> UNCOVERED_INTERVALS_LIMIT =
@@ -626,7 +625,7 @@ public final class QueryContextParameters
       .description(
           """
           SQL engine that runs the query through the `/druid/v2/sql` endpoint.
-          Set to `msq-dart` to run the query with [Dart](dart.md).
+          Set to `msq-dart` to run the query with [Dart](../querying/dart.md).
           Druid ignores this parameter for JDBC connections.
           """
       )
@@ -663,7 +662,7 @@ public final class QueryContextParameters
       booleanParameter("noProjections")
           .since("32.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
           .defaultValue(false)
-          .description("If `true`, the query engine doesn't use any [projections](projections.md).")
+          .description("If `true`, the query engine doesn't use any [projections](../querying/projections.md).")
           .build();
 
   public static final QueryContextParameter<Boolean> FORCE_PROJECTIONS =
@@ -672,7 +671,7 @@ public final class QueryContextParameters
           .defaultValue(false)
           .description(
               """
-              If `true`, the query engine must use a [projection](projections.md), and the query fails if no projection matches it.
+              If `true`, the query engine must use a [projection](../querying/projections.md), and the query fails if no projection matches it.
               If `false`, Druid uses a matching projection when one exists and otherwise processes the query as usual.
               """
           )
@@ -683,7 +682,7 @@ public final class QueryContextParameters
           .since("32.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
           .description(
               """
-              Name of a [projection](projections.md) that the query engine must use.
+              Name of a [projection](../querying/projections.md) that the query engine must use.
               If the projection doesn't match the query, the query fails.
               """
           )
@@ -713,9 +712,9 @@ public final class QueryContextParameters
           .description(
               """
               SQL query ID.
-              For HTTP client, Druid returns it in the `X-Druid-SQL-Query-Id` header.<br/><br/>To specify a SQL query ID, use `sqlQueryId` instead of [`queryId`](query-context-reference.md).
-              Setting `queryId` for a SQL request has no effect.
-              All native queries underlying SQL use an auto-generated `queryId`.
+              For HTTP client, Druid returns it in the `X-Druid-SQL-Query-Id` header.<br/><br/>To specify a SQL query ID, use `sqlQueryId` instead of [`queryId`](../querying/query-context-reference.md).
+              If `queryId` is also set, all native queries underlying SQL use it as their `queryId`.
+              Otherwise, each native query uses an auto-generated `queryId`.
               """
           )
           .defaultDescription("auto-generated")
@@ -734,8 +733,8 @@ public final class QueryContextParameters
           .defaultValue(1000)
           .description(
               """
-              Calcite parameter which controls whether to merge two Project operators when inlining expressions causes complexity to increase.
-              Implemented as a workaround to exception `There are not enough rules to produce a node with desired properties: convention=DRUID, sort=[]` thrown after rejecting the merge of two projects.
+              Calcite parameter which controls whether to merge two Project operators, or push a Filter below a Project, when inlining expressions causes complexity to increase.
+              Implemented as a workaround to exception `There are not enough rules to produce a node with desired properties: convention=DRUID, sort=[]` thrown after rejecting such a merge or push.
               """
           )
           .build();
@@ -753,21 +752,21 @@ public final class QueryContextParameters
               This parameter affects how time functions and timestamp literals behave.
               """
           )
-          .defaultDescription("UTC")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.sqlTimeZone"))
           .build();
 
   public static final QueryContextParameter<Boolean> USE_APPROXIMATE_COUNT_DISTINCT =
       booleanParameter("useApproximateCountDistinct")
           .since("0.10.0").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
           .description("Whether to use an approximate cardinality algorithm for `COUNT(DISTINCT foo)`.")
-          .defaultDescription("`true`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.useApproximateCountDistinct"))
           .build();
 
   public static final QueryContextParameter<Boolean> USE_GROUPING_SET_FOR_EXACT_DISTINCT =
       booleanParameter("useGroupingSetForExactDistinct")
           .since("0.22.0").query(Query.SQL).engine(Engine.NATIVE)
           .description("Whether to use grouping sets to execute queries with multiple exact distinct aggregations.")
-          .defaultDescription("`false`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.useGroupingSetForExactDistinct"))
           .build();
 
   public static final QueryContextParameter<Boolean> USE_APPROXIMATE_TOP_N =
@@ -775,11 +774,11 @@ public final class QueryContextParameters
           .since("0.10.0").query(Query.SQL).engine(Engine.NATIVE)
           .description(
               """
-              If `true`, Druid converts SQL queries to approximate [TopN queries](topnquery.md) wherever possible.
-              If `false`, Druid uses exact [GroupBy queries](groupbyquery.md) instead.
+              If `true`, Druid converts SQL queries to approximate [TopN queries](../querying/topnquery.md) wherever possible.
+              If `false`, Druid uses exact [GroupBy queries](../querying/groupbyquery.md) instead.
               """
           )
-          .defaultDescription("`true`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.useApproximateTopN"))
           .build();
 
   public static final QueryContextParameter<Boolean> USE_LEXICOGRAPHIC_TOP_N =
@@ -787,12 +786,12 @@ public final class QueryContextParameters
           .since("35.0.1").query(Query.SQL).engine(Engine.NATIVE)
           .description(
               """
-              If `true`, Druid can use [TopN queries](topnquery.md) with lexicographic dimension ordering.
-              If `false`, Druid uses [GroupBy queries](groupbyquery.md) instead for lexicographic ordering.
+              If `true`, Druid can use [TopN queries](../querying/topnquery.md) with lexicographic dimension ordering.
+              If `false`, Druid uses [GroupBy queries](../querying/groupbyquery.md) instead for lexicographic ordering.
               When both `useLexicographicTopN` and `useApproximateTopN` are `false`, TopN queries are never used.
               """
           )
-          .defaultDescription("`false`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.useLexicographicTopN"))
           .build();
 
   public static final QueryContextParameter<Boolean> USE_NATIVE_QUERY_EXPLAIN =
@@ -806,7 +805,7 @@ public final class QueryContextParameters
               We don't recommend setting this parameter unless your application depends on the older behavior.
               """
           )
-          .defaultDescription("`true`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.useNativeQueryExplain"))
           .build();
 
   public static final QueryContextParameter<Boolean> SQL_FINALIZE_OUTER_SKETCHES =
@@ -830,9 +829,9 @@ public final class QueryContextParameters
           .defaultValue(false)
           .description(
               """
-              If `false` (default behavior in Druid 27.0.0 and later), the SQL planner uses [equality](./filters.md#equality-filter),
-              [null](./filters.md#null-filter), and [range](./filters.md#range-filter) filters instead of [selector](./filters.md#selector-filter)
-              and [bounds](./filters.md#bound-filter).
+              If `false` (default behavior in Druid 27.0.0 and later), the SQL planner uses [equality](../querying/filters.md#equality-filter),
+              [null](../querying/filters.md#null-filter), and [range](../querying/filters.md#range-filter) filters instead of [selector](../querying/filters.md#selector-filter)
+              and [bounds](../querying/filters.md#bound-filter).
               For filtering `ARRAY` typed values, `sqlUseBoundAndSelectors` must be `false`.
               """
           )
@@ -844,7 +843,7 @@ public final class QueryContextParameters
           .defaultValue(false)
           .description(
               """
-              If false, the SQL planner avoids using [`extractionFn`](dimensionspecs.md#extraction-functions) in favor of using other constructs such as [virtual columns](virtual-columns.md).
+              If false, the SQL planner avoids using [`extractionFn`](../querying/dimensionspecs.md#extraction-functions) in favor of using other constructs such as [virtual columns](../querying/virtual-columns.md).
               This parameter is provided for compatibility with prior behavior, and may be removed in a future release.
               """
           )
@@ -856,7 +855,7 @@ public final class QueryContextParameters
           .defaultValue(true)
           .description(
               """
-              Whether to consider the [reverse-lookup rewrite](lookups.md#reverse-lookup) of the `LOOKUP` function during SQL planning.\
+              Whether to consider the [reverse-lookup rewrite](../querying/lookups.md#reverse-lookup) of the `LOOKUP` function during SQL planning.\
               <br /><br />Druid reverses calls to `LOOKUP` only when the number of matching keys is lower than both `inSubQueryThreshold` and `sqlReverseLookupThreshold`.
               """
           )
@@ -868,7 +867,7 @@ public final class QueryContextParameters
           .defaultValue(10000)
           .description(
               """
-              Maximum size of `IN` filter to create when applying a [reverse-lookup rewrite](lookups.md#reverse-lookup).
+              Maximum size of `IN` filter to create when applying a [reverse-lookup rewrite](../querying/lookups.md#reverse-lookup).
               If a `LOOKUP` call matches more keys than the specified threshold, it remains unchanged.\
               <br /><br />If `inSubQueryThreshold` is lower than `sqlReverseLookupThreshold`, Druid uses `inSubQueryThreshold` threshold instead.
               """
@@ -879,7 +878,39 @@ public final class QueryContextParameters
       booleanParameter("sqlPullUpLookup")
           .since("30.0.1").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
           .defaultValue(true)
-          .description("Whether to consider the [pull-up rewrite](lookups.md#pull-up) of the `LOOKUP` function during SQL planning.")
+          .description("Whether to consider the [pull-up rewrite](../querying/lookups.md#pull-up) of the `LOOKUP` function during SQL planning.")
+          .build();
+
+  public static final QueryContextParameter<String> SQL_TIME_CONDITION =
+      // The SQL planner parses the intervals.
+      stringParameter("sqlTimeCondition")
+          .since("40.0.0").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+          .description(
+              """
+              Time condition to apply to all tables that the query reads, except global tables on the right side of a JOIN.
+              Comma-separated string of ISO8601 intervals, such as `"2000-01-01/2000-02-01,2001-01-01/2001-02-01"`.
+              An empty string is an error.\
+              <br /><br />Druid ANDs this condition with any other condition you provide on the `__time` column.
+              Intervals without an explicit offset are in UTC; `sqlTimeZone` doesn't affect them.\
+              <br /><br />You can't use this parameter with `INSERT`, `REPLACE`, or [catalog DDL](../development/extensions-core/catalog.md#sql-ddl) statements.
+              """
+          )
+          .defaultDescription("none")
+          .statement(StatementType.SELECT)
+          .build();
+
+  public static final QueryContextParameter<Order> SQL_SCAN_TIME_ORDER =
+      enumParameter("sqlScanTimeOrder", Order.class, Order::fromString)
+          .since("40.0.0").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+          .defaultValue(Order.NONE)
+          .description(
+              """
+              When set to `ascending` or `descending`, `SELECT` statements automatically apply this sort order
+              to tables. The ordering is preserved by filters, limits, and `UNION ALL`; it is discarded by other
+              operations. Setting this parameter to `none` has the same effect as not setting it at all.
+              """
+          )
+          .statement(StatementType.SELECT)
           .build();
 
   public static final QueryContextParameter<JoinAlgorithm> SQL_JOIN_ALGORITHM =
@@ -966,7 +997,7 @@ public final class QueryContextParameters
               If `druid.sql.planner.maxNumericInFilters` isn't set explicitly, Druid ignores this value.
               """
           )
-          .defaultDescription("`-1`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.maxNumericInFilters"))
           .build();
 
   public static final QueryContextParameter<Boolean> ENABLE_JOIN_LEFT_TABLE_SCAN_DIRECT =
@@ -975,9 +1006,7 @@ public final class QueryContextParameters
           .defaultValue(false)
           .description(
               """
-              This parameter applies to queries with joins.
-              By default, when the left child is a simple scan with a filter, Druid runs the scan as a query, then joins it with the right child on the Broker.
-              Setting this parameter to `true` overrides that behavior and pushes the join to the data servers instead.
+              If `true`, Druid pushes a join whose left child is a filtered scan down to the data servers, instead of running the scan as a query and joining on the Broker.
               Even if a query doesn't explicitly include a join, this parameter may still apply since the SQL planner can translate the query into a join internally.
               """
           )
@@ -990,7 +1019,7 @@ public final class QueryContextParameters
           .description(
               """
               At or beyond this threshold number of values, Druid converts SQL `IN` to `JOIN` on an inline table.
-              `inFunctionThreshold` takes priority over this setting.
+              The `inFunctionThreshold` setting takes priority over this one.
               A threshold of 0 forces usage of an inline table in all cases where the size of a SQL `IN` is larger than `inFunctionThreshold`.
               A threshold of `2147483647` disables the rewrite of SQL `IN` to `JOIN`.
               """
@@ -1010,7 +1039,6 @@ public final class QueryContextParameters
               To apply a cluster-wide default, set the `druid.query.default.context.maxPlanningTimeMs` runtime property (or the Broker's dynamic `queryContext` config); see [Overriding default query context values](../configuration/index.md#overriding-default-query-context-values).
               """
           )
-          .defaultDescription("`0` (disabled)")
           .build();
 
   public static final QueryContextParameter<Integer> IN_FUNCTION_THRESHOLD =
@@ -1019,7 +1047,7 @@ public final class QueryContextParameters
           .defaultValue(100)
           .description(
               """
-              At or beyond this threshold number of values, Druid converts SQL `IN` to [`SCALAR_IN_ARRAY`](sql-functions.md#scalar_in_array).
+              At or beyond this threshold number of values, Druid converts SQL `IN` to [`SCALAR_IN_ARRAY`](../querying/sql-functions.md#scalar_in_array).
               A threshold of 0 forces this conversion in all cases.
               A threshold of `Integer.MAX_VALUE` disables this conversion.
               The converted function is eligible for fewer planning-time optimizations, which speeds up planning, but may prevent certain planning-time optimizations.
@@ -1034,8 +1062,8 @@ public final class QueryContextParameters
           .description(
               """
               At or beyond this threshold number of values, SQL `IN` is eligible for execution using the native function `scalar_in_array` rather than an <code>&#124;&#124;</code> of `==`, even if the number of values is below `inFunctionThreshold`.
-              This property only affects translation of SQL `IN` to a [native expression](math-expr.md).
-              It doesn't affect translation of SQL `IN` to a [native filter](filters.md).
+              This property only affects translation of SQL `IN` to a [native expression](../querying/math-expr.md).
+              It doesn't affect translation of SQL `IN` to a [native filter](../querying/filters.md).
               This property is provided for backwards compatibility purposes, and may be removed in a future release.
               """
           )
@@ -1047,7 +1075,7 @@ public final class QueryContextParameters
           .defaultValue(false)
           .description(
               """
-              If `true`, Druid converts SQL queries to [time boundary queries](timeboundaryquery.md) wherever possible.
+              If `true`, Druid converts SQL queries to [time boundary queries](../querying/timeboundaryquery.md) wherever possible.
               Time boundary queries are very efficient for min-max calculation on the `__time` column in a datasource.
               """
           )
@@ -1063,6 +1091,7 @@ public final class QueryContextParameters
               tables defined in the Druid catalog.
               """
           )
+          .statement(StatementType.INSERT, StatementType.REPLACE)
           .build();
 
   public static final QueryContextParameter<Boolean> EXTENDED_FILTERED_SUM_REWRITE =
@@ -1101,7 +1130,7 @@ public final class QueryContextParameters
               Overrides `druid.sql.planner.computeInnerJoinCostAsFilter`.
               """
           )
-          .defaultDescription("`true`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.computeInnerJoinCostAsFilter"))
           .visibility(Visibility.HIDDEN)
           .build();
 
@@ -1115,7 +1144,7 @@ public final class QueryContextParameters
               Overrides `druid.sql.planner.forceExpressionVirtualColumns`.
               """
           )
-          .defaultDescription("`false`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.forceExpressionVirtualColumns"))
           .visibility(Visibility.HIDDEN)
           .build();
 
@@ -1129,7 +1158,7 @@ public final class QueryContextParameters
               Overrides `druid.sql.planner.requireTimeCondition`.
               """
           )
-          .defaultDescription("`false`")
+          .defaultValue(DefaultValue.fromProperty("druid.sql.planner.requireTimeCondition"))
           .visibility(Visibility.HIDDEN)
           .build();
 
@@ -1200,11 +1229,12 @@ public final class QueryContextParameters
   // region GroupBy query parameters
   //
   // These descriptors are read by the groupBy engine. Public ones are documented in groupbyquery.md.
-  public static final QueryContextParameter<HumanReadableBytes> MAX_ON_DISK_STORAGE =
-      humanReadableBytesParameter("maxOnDiskStorage")
+  public static final QueryContextParameter<Long> MAX_ON_DISK_STORAGE =
+      longParameter("maxOnDiskStorage")
           .since("0.9.2").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
+          .constraint(Range.closedRange(0L, Long.MAX_VALUE))
           .description("Can be used to lower the value of `druid.query.groupBy.maxOnDiskStorage` for this query.")
-          .defaultDescription("`druid.query.groupBy.defaultOnDiskStorage`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.defaultOnDiskStorage"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1212,15 +1242,16 @@ public final class QueryContextParameters
       integerParameter("maxSpillFileCount")
           .since("37.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .description("Can be used to override the value of `druid.query.groupBy.maxSpillFileCount` for this query.")
-          .defaultDescription("`druid.query.groupBy.maxSpillFileCount`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.maxSpillFileCount"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
-  public static final QueryContextParameter<HumanReadableBytes> MIN_SPILL_FILE_SIZE =
-      humanReadableBytesParameter("minSpillFileSize")
+  public static final QueryContextParameter<Long> MIN_SPILL_FILE_SIZE =
+      longParameter("minSpillFileSize")
           .since("38.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
+          .constraint(Range.closedRange(0L, Long.MAX_VALUE))
           .description("Can be used to override the value of `druid.query.groupBy.minSpillFileSize` for this query.")
-          .defaultDescription("`druid.query.groupBy.minSpillFileSize`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.minSpillFileSize"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1228,7 +1259,7 @@ public final class QueryContextParameters
       booleanParameter("groupByIsSingleThreaded")
           .since("0.9.1").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .description("Overrides the value of `druid.query.groupBy.singleThreaded` for this query.")
-          .defaultDescription("`druid.query.groupBy.singleThreaded`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.singleThreaded"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1236,7 +1267,7 @@ public final class QueryContextParameters
       integerParameter("bufferGrouperInitialBuckets")
           .since("0.9.2").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
           .description("Overrides the value of `druid.query.groupBy.bufferGrouperInitialBuckets` for this query.")
-          .defaultDescription("`druid.query.groupBy.bufferGrouperInitialBuckets`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.bufferGrouperInitialBuckets"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1244,7 +1275,7 @@ public final class QueryContextParameters
       floatParameter("bufferGrouperMaxLoadFactor")
           .since("0.9.2").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
           .description("Overrides the value of `druid.query.groupBy.bufferGrouperMaxLoadFactor` for this query.")
-          .defaultDescription("`druid.query.groupBy.bufferGrouperMaxLoadFactor`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.bufferGrouperMaxLoadFactor"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1252,7 +1283,7 @@ public final class QueryContextParameters
       booleanParameter("forceHashAggregation")
           .since("0.11.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
           .description("Overrides the value of `druid.query.groupBy.forceHashAggregation`.")
-          .defaultDescription("`druid.query.groupBy.forceHashAggregation`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.forceHashAggregation"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1260,7 +1291,7 @@ public final class QueryContextParameters
       integerParameter("intermediateCombineDegree")
           .since("0.12.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .description("Overrides the value of `druid.query.groupBy.intermediateCombineDegree`.")
-          .defaultDescription("`druid.query.groupBy.intermediateCombineDegree`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.intermediateCombineDegree"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1268,23 +1299,25 @@ public final class QueryContextParameters
       integerParameter("numParallelCombineThreads")
           .since("0.12.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .description("Overrides the value of `druid.query.groupBy.numParallelCombineThreads`.")
-          .defaultDescription("`druid.query.groupBy.numParallelCombineThreads`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.numParallelCombineThreads"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
-  public static final QueryContextParameter<HumanReadableBytes> MAX_SELECTOR_DICTIONARY_SIZE =
-      humanReadableBytesParameter("maxSelectorDictionarySize")
+  public static final QueryContextParameter<Long> MAX_SELECTOR_DICTIONARY_SIZE =
+      longParameter("maxSelectorDictionarySize")
           .since("0.23.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+          .constraint(Range.closedRange(0L, Long.MAX_VALUE))
           .description("Overrides the value of `druid.query.groupBy.maxSelectorDictionarySize`.")
-          .defaultDescription("`druid.query.groupBy.maxSelectorDictionarySize`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.maxSelectorDictionarySize"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
-  public static final QueryContextParameter<HumanReadableBytes> MAX_MERGING_DICTIONARY_SIZE =
-      humanReadableBytesParameter("maxMergingDictionarySize")
+  public static final QueryContextParameter<Long> MAX_MERGING_DICTIONARY_SIZE =
+      longParameter("maxMergingDictionarySize")
           .since("0.9.2").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
+          .constraint(Range.closedRange(0L, Long.MAX_VALUE))
           .description("Overrides the value of `druid.query.groupBy.maxMergingDictionarySize`.")
-          .defaultDescription("`druid.query.groupBy.maxMergingDictionarySize`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.maxMergingDictionarySize"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1298,7 +1331,7 @@ public final class QueryContextParameters
               This tradeoff is beneficial when memory is plentiful.
               """
           )
-          .defaultDescription("`druid.query.groupBy.mergeThreadLocal`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.mergeThreadLocal"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1320,7 +1353,7 @@ public final class QueryContextParameters
               Enabling this context flag turns on limit push down for limit/orderbys that contain non-grouping key columns.
               """
           )
-          .defaultDescription("`druid.query.groupBy.forcePushDownLimit`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.forcePushDownLimit"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1333,7 +1366,7 @@ public final class QueryContextParameters
               This context value can be used to override `druid.query.groupBy.applyLimitPushDownToSegment`.
               """
           )
-          .defaultDescription("`druid.query.groupBy.applyLimitPushDownToSegment`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.applyLimitPushDownToSegment"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1343,11 +1376,11 @@ public final class QueryContextParameters
           .description(
               """
               Safety flag to enable/disable the implicit unnesting on multi value column's as part of the grouping key.
-              'true' indicates multi-value grouping keys are unnested.
-              'false' returns an error if a multi value column is found as part of the grouping key.
+              If `true`, multi-value grouping keys are unnested.
+              If `false`, Druid returns an error if a multi value column is found as part of the grouping key.
               """
           )
-          .defaultDescription("`druid.query.groupBy.enableMultiValueUnnesting`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.enableMultiValueUnnesting"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1361,7 +1394,7 @@ public final class QueryContextParameters
               Non-vectorized queries only defer string-typed expressions of single string inputs.
               """
           )
-          .defaultDescription("`druid.query.groupBy.deferExpressionDimensions`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.deferExpressionDimensions"))
           .queryType(QueryType.GROUP_BY)
           .build();
 
@@ -1402,7 +1435,7 @@ public final class QueryContextParameters
               Mainly used by tests to force spilling.
               """
           )
-          .defaultDescription("`druid.query.groupBy.bufferGrouperMaxSize`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.bufferGrouperMaxSize"))
           .queryType(QueryType.GROUP_BY)
           .visibility(Visibility.HIDDEN)
           .build();
@@ -1416,7 +1449,7 @@ public final class QueryContextParameters
               Overrides `druid.query.groupBy.forcePushDownNestedQuery`.
               """
           )
-          .defaultDescription("`druid.query.groupBy.forcePushDownNestedQuery`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.groupBy.forcePushDownNestedQuery"))
           .queryType(QueryType.GROUP_BY)
           .visibility(Visibility.HIDDEN)
           .build();
@@ -1522,7 +1555,7 @@ public final class QueryContextParameters
   // Public ones are documented in scan-query.md and searchquery.md.
   public static final QueryContextParameter<Integer> MAX_SEGMENT_PARTITIONS_ORDERED_IN_MEMORY =
       integerParameter("maxSegmentPartitionsOrderedInMemory")
-          .since("0.15.0-incubating").query(Query.JSON).engine(Engine.NATIVE)
+          .since("0.15.0-incubating").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .constraint(Range.closedRange(1, Integer.MAX_VALUE))
           .description(
               """
@@ -1530,7 +1563,7 @@ public final class QueryContextParameters
               Overrides the identically named config.
               """
           )
-          .defaultDescription("`druid.query.scan.maxSegmentPartitionsOrderedInMemory`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.scan.maxSegmentPartitionsOrderedInMemory"))
           .queryType(QueryType.SCAN)
           .build();
 
@@ -1552,7 +1585,7 @@ public final class QueryContextParameters
       stringParameter("searchStrategy")
           .since("0.10.0").query(Query.JSON).engine(Engine.NATIVE)
           .description("Overrides the value of `druid.query.search.searchStrategy` for this query.")
-          .defaultDescription("`druid.query.search.searchStrategy`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.search.searchStrategy"))
           .queryType(QueryType.SEARCH)
           .build();
 
@@ -1684,7 +1717,7 @@ public final class QueryContextParameters
               Maximum number of rows to store in memory at once before flushing to disk during the segment generation process.
               Ignored for non-INSERT queries.
               In most cases, use the default value.
-              You may need to override the default if you run into one of the [known issues](./known-issues.md) around memory usage.
+              You may need to override the default if you run into one of the [known issues](../multi-stage-query/known-issues.md) around memory usage.
               """
           )
           .statement(StatementType.INSERT, StatementType.REPLACE)
@@ -1708,9 +1741,8 @@ public final class QueryContextParameters
           .since("24.0.0").query(Query.SQL).engine(Engine.MSQ)
           .description(
               """
-              Normally, Druid sorts rows in individual segments using `__time` first, followed by the [CLUSTERED BY](#clustered-by) clause.
-              When you set `segmentSortOrder`, Druid uses the order from this context parameter instead.
-              Provide the column list as comma-separated values or as a JSON array in string form.<br /><br />For example, consider an INSERT query that uses `CLUSTERED BY country` and has `segmentSortOrder` set to `__time,city,country`.
+              Sort order of rows within each segment, as a comma-separated column list or a JSON array in string form.
+              If not set, Druid sorts rows in individual segments using `__time` first, followed by the [CLUSTERED BY](../multi-stage-query/reference.md#clustered-by) clause.<br /><br />For example, consider an INSERT query that uses `CLUSTERED BY country` and has `segmentSortOrder` set to `__time,city,country`.
               Within each time chunk, Druid assigns rows to segments based on `country`, and then within each of those segments, Druid sorts those rows by `__time` first, then `city`, then `country`.
               """
           )
@@ -1724,8 +1756,8 @@ public final class QueryContextParameters
           .defaultValue(DimensionsSpec.DEFAULT_FORCE_TIME_SORT)
           .description(
               """
-              When set to `true` (the default), Druid prepends `__time` to [CLUSTERED BY](#clustered-by) when determining the sort order for individual segments.
-              Druid also requires that `segmentSortOrder`, if provided, starts with `__time`.<br /><br />When set to `false`, Druid uses the [CLUSTERED BY](#clustered-by) alone to determine the sort order for individual segments, and does not require that `segmentSortOrder` begin with `__time`.
+              When set to `true` (the default), Druid prepends `__time` to [CLUSTERED BY](../multi-stage-query/reference.md#clustered-by) when determining the sort order for individual segments.
+              Druid also requires that `segmentSortOrder`, if provided, starts with `__time`.<br /><br />When set to `false`, Druid uses the [CLUSTERED BY](../multi-stage-query/reference.md#clustered-by) alone to determine the sort order for individual segments, and does not require that `segmentSortOrder` begin with `__time`.
               Setting this parameter to `false` is an experimental feature; see [Sorting](../ingestion/partitioning.md#sorting) for details.
               """
           )
@@ -1782,7 +1814,7 @@ public final class QueryContextParameters
           .description(
               """
               Whether to turn on fault tolerance mode or not.
-              Failed workers are retried based on [Limits](#limits).
+              Failed workers are retried based on [Limits](../multi-stage-query/reference.md#limits).
               Cannot be used when `durableShuffleStorage` is explicitly set to false.
               """
           )
@@ -1799,7 +1831,7 @@ public final class QueryContextParameters
               <br />Use `taskReport`(the default) to write select results to the task report.
               <b> This is not scalable since task reports size explodes for large results </b> <br/>Use `durableStorage` to write results to durable storage location.
               <b>For large results sets, its recommended to use `durableStorage` </b>.
-              To configure durable storage see [`this`](#durable-storage) section.
+              To configure durable storage see [`this`](../multi-stage-query/reference.md#durable-storage) section.
               """
           )
           .statement(StatementType.SELECT)
@@ -1844,6 +1876,7 @@ public final class QueryContextParameters
               Overrides how leaf stages acquire segments from the segment cache.
               `FULL` downloads each segment up front, while `PARTIAL` downloads only the parts a query reads.
               `PARTIAL` falls back to `FULL` where partial downloads are unavailable.
+              `PARTIAL_RULE_HELD` reads only the parts a segment's partial-load rule selected, and nothing from segments without one.
               Intended for testing, debugging and performance comparison.
               """
           )
@@ -1870,8 +1903,8 @@ public final class QueryContextParameters
           .since("30.0.0").query(Query.SQL).engine(Engine.MSQ)
           .description(
               """
-              During query validation, Druid validates that [string arrays](../querying/arrays.md) and [multi-value dimensions](../querying/multi-value-dimensions.md) are not mixed in the same column.
-              If you are intentionally migrating from one to the other, use this context parameter to disable type validation.<br /><br />Provide the column list as comma-separated values or as a JSON array in string form.
+              Columns for which Druid skips the check that [string arrays](../querying/arrays.md) and [multi-value dimensions](../querying/multi-value-dimensions.md) aren't mixed in the same column.
+              Use it when you are intentionally migrating a column from one to the other.<br /><br />Provide the column list as comma-separated values or as a JSON array in string form.
               """
           )
           .defaultDescription("empty list")
@@ -1891,14 +1924,28 @@ public final class QueryContextParameters
           .statement(StatementType.INSERT, StatementType.REPLACE)
           .build();
 
+  public static final QueryContextParameter<Boolean> FAIL_ON_MULTI_VALUED_RANGE_PARTITION =
+      booleanParameter("failOnMultiValuedRangePartition")
+          .since("39.0.0").query(Query.SQL).engine(Engine.MSQ)
+          .defaultValue(false)
+          .description(
+              """
+              Set by Druid when it compacts a datasource whose partitioning is by range.
+              An ingestion query falls back to dynamic partitioning when the data turns out to hold multi-valued fields, since it stores the rows either way.
+              Compaction cannot, because the segments it writes would then disagree with the partitioning its config asks for, so it fails instead.
+              """
+          )
+          .statement(StatementType.REPLACE)
+          .visibility(Visibility.SYSTEM)
+          .build();
+
   public static final QueryContextParameter<Boolean> REMOVE_NULL_BYTES =
       booleanParameter("removeNullBytes")
           .since("31.0.0").query(Query.SQL).engine(Engine.MSQ, Engine.DART)
           .defaultValue(false)
           .description(
               """
-              The MSQ engine can't process null bytes in strings and throws `InvalidNullByteFault` if it encounters them in the source data.
-              If the parameter is set to true, the MSQ engine removes the null bytes in string fields when reading the data.
+              If `true`, the MSQ engine removes null bytes from string fields when reading data, instead of failing with `InvalidNullByteFault`.
               """
           )
           .statement(StatementType.SELECT, StatementType.INSERT, StatementType.REPLACE)
@@ -1951,7 +1998,7 @@ public final class QueryContextParameters
           .defaultValue(true)
           .description(
               """
-              Controls how workers read cloud storage files (e.g. `s3`, `gs`, `azure`) referenced by [`EXTERN`](#extern-function).
+              Controls how workers read cloud storage files (e.g. `s3`, `gs`, `azure`) referenced by [`EXTERN`](../multi-stage-query/reference.md#extern-function).
               When `true` (the default), each worker fetches its input files asynchronously when possible before reading them.
               This overlaps downloading with processing, which generally improves throughput when reading larger numbers of files.
               Otherwise, workers stream each file directly from cloud storage while processing it.<br /><br />This setting has no effect for input sources that use `prefix`, or input sources that request [system fields](../ingestion/input-sources.md).
@@ -2314,6 +2361,30 @@ public final class QueryContextParameters
           .visibility(Visibility.SYSTEM)
           .build();
 
+  public static final QueryContextParameter<Boolean> VIRTUAL_STORAGE_PARTIAL_DOWNLOADS_ENABLED =
+      booleanParameter("virtualStoragePartialDownloadsEnabled")
+          .since("39.0.0").query(Query.SQL).engine(Engine.MSQ)
+          .description(
+              """
+              Whether worker tasks read input segments through on-demand partial, per-column, downloads instead of
+              downloading each segment in full. When unset, the default of the task configuration applies.
+              """
+          )
+          .visibility(Visibility.HIDDEN)
+          .build();
+
+  public static final QueryContextParameter<Boolean> STORE_EMPTY_COLUMNS =
+      booleanParameter("storeEmptyColumns")
+          .since("0.23.0").query(Query.SQL).engine(Engine.MSQ)
+          .description(
+              """
+              Whether ingestion stores every column in the `dimensionsSpec`, including columns that have no values.
+              When unset, `druid.indexer.task.storeEmptyColumns` applies.
+              """
+          )
+          .visibility(Visibility.HIDDEN)
+          .build();
+
   // endregion
 
   // region Other query context parameters
@@ -2345,7 +2416,7 @@ public final class QueryContextParameters
       .defaultValue(false)
       .description(
           """
-          If true, a [Dart](dart.md) query returns a single `fullReport` column that contains the full query report,
+          If true, a [Dart](../querying/dart.md) query returns a single `fullReport` column that contains the full query report,
           including the results, instead of the query results.
           The report size is limited by `druid.msq.dart.controller.maxQueryReportSize`.
           """
@@ -2406,7 +2477,7 @@ public final class QueryContextParameters
 
   public static final QueryContextParameter<Integer> MAX_ROWS_QUEUED_FOR_ORDERING =
       integerParameter("maxRowsQueuedForOrdering")
-          .since("0.15.0-incubating").query(Query.JSON).engine(Engine.NATIVE)
+          .since("0.15.0-incubating").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
           .constraint(Range.closedRange(1, Integer.MAX_VALUE))
           .description(
               """
@@ -2414,7 +2485,7 @@ public final class QueryContextParameters
               Overrides the identically named config.
               """
           )
-          .defaultDescription("`druid.query.scan.maxRowsQueuedForOrdering`")
+          .defaultValue(DefaultValue.fromProperty("druid.query.scan.maxRowsQueuedForOrdering"))
           .queryType(QueryType.SCAN)
           .build();
 
@@ -2462,6 +2533,62 @@ public final class QueryContextParameters
           .visibility(Visibility.SYSTEM)
           .build();
 
+  public static final QueryContextParameter<Boolean> WRITE_EXCEPTION_BODY_AS_RESPONSE_ROW =
+      booleanParameter("writeExceptionBodyAsResponseRow")
+          .since("35.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
+          .defaultValue(false)
+          .description(
+              """
+              If `true`, an error that occurs after Druid has started sending results is written as the last row of the
+              response, for clients that can parse it. Otherwise, the response ends early and fails to parse.
+              """
+          )
+          .visibility(Visibility.HIDDEN)
+          .build();
+
+  public static final QueryContextParameter<String> TRACEPARENT =
+      stringParameter("traceparent")
+          .since("0.23.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+          .description(
+              """
+              W3C Trace Context `traceparent` header value, which the OpenTelemetry emitter extension uses as the parent
+              of the spans it emits for the query.
+              """
+          )
+          .visibility(Visibility.HIDDEN)
+          .build();
+
+  public static final QueryContextParameter<String> TRACESTATE =
+      stringParameter("tracestate")
+          .since("0.23.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+          .description(
+              """
+              W3C Trace Context `tracestate` header value, which the OpenTelemetry emitter extension propagates with
+              `traceparent`.
+              """
+          )
+          .visibility(Visibility.HIDDEN)
+          .build();
+
+  public static final QueryContextParameter<String> TIME_FIELD_KEY =
+      stringParameter("timeFieldKey")
+          .since("32.0.0").query(Query.JSON, Query.SQL).engine(Engine.NATIVE)
+          .description("Name of the time field in the results of a native query submitted through the gRPC query extension.")
+          .visibility(Visibility.HIDDEN)
+          .build();
+
+  public static final QueryContextParameter<Integer> SLICE_INDEX =
+      integerParameter("sliceIndex")
+          .since("29.0.0").query(Query.SQL).engine(Engine.NATIVE, Engine.MSQ, Engine.DART)
+          .description(
+              """
+              Index of the query that the web console runs from a tab holding several queries, which the web console
+              reads back to show the results with that query.
+              """
+          )
+          .visibility(Visibility.HIDDEN)
+          .build();
+
   // endregion
 
   private QueryContextParameters()
@@ -2507,13 +2634,7 @@ public final class QueryContextParameters
     return QueryContextParameter.builder(
         name,
         Boolean.class,
-        value -> {
-          if (value instanceof String) {
-            // Matches the established QueryContexts coercion: any string other than "true" (ignoring case) is false.
-            return Boolean.parseBoolean((String) value);
-          }
-          throw invalidValueException(name, "a boolean", value);
-        }
+        value -> QueryContexts.getAsBoolean(name, value)
     );
   }
 
@@ -2549,6 +2670,28 @@ public final class QueryContextParameters
     );
   }
 
+  /** Parse human-readable durations as milliseconds. */
+  static QueryContextParameter.Builder<Long> durationParameter(final String name)
+  {
+    return QueryContextParameter.builder(
+        name,
+        Long.class,
+        value -> {
+          if (value instanceof String
+              || (value instanceof Number
+                  && !(value instanceof Double || value instanceof Float || value instanceof BigDecimal))) {
+            try {
+              return HumanReadableDuration.parse(value.toString()).getDuration().toMillis();
+            }
+            catch (IAE e) {
+              throw invalidValueException(name, "a valid duration within the supported range", value);
+            }
+          }
+          throw invalidValueException(name, "a valid duration", value);
+        }
+    );
+  }
+
   static QueryContextParameter.Builder<Float> floatParameter(final String name)
   {
     return QueryContextParameter.builder(
@@ -2574,27 +2717,6 @@ public final class QueryContextParameters
    * Creates a parameter whose values are numbers of bytes, or strings with a unit suffix such as {@code "1GiB"}, as
    * parsed by {@link HumanReadableBytes#parse(String)}.
    */
-  static QueryContextParameter.Builder<HumanReadableBytes> humanReadableBytesParameter(final String name)
-  {
-    return QueryContextParameter.builder(
-        name,
-        HumanReadableBytes.class,
-        value -> {
-          if (value instanceof Number) {
-            return HumanReadableBytes.valueOf(((Number) value).longValue());
-          } else if (value instanceof String) {
-            try {
-              return HumanReadableBytes.valueOf(HumanReadableBytes.parse((String) value));
-            }
-            catch (IAE _) {
-              // Fall through to the invalid-value error below.
-            }
-          }
-          throw invalidValueException(name, "a human readable number", value);
-        }
-    );
-  }
-
   static QueryContextParameter.Builder<String> stringParameter(final String name)
   {
     return QueryContextParameter.builder(
@@ -2652,7 +2774,8 @@ public final class QueryContextParameters
     return QueryContextParameter.builder(name, Object.class, value -> value);
   }
 
-  private static final String MAX_SUBQUERY_BYTES_FORMAT = "'auto', 'disabled' or a non-negative number of bytes";
+  private static final String MAX_SUBQUERY_BYTES_FORMAT =
+      "'auto', 'disabled' or a non-negative number of bytes, such as '10 K' or '256 MiB'";
 
   private static String parseMaxSubqueryBytes(final Object value)
   {
@@ -2715,14 +2838,11 @@ public final class QueryContextParameters
       return;
     }
     try {
-      if (Long.parseLong(value) >= 0) {
-        return;
-      }
+      HumanReadableBytes.parse(value);
     }
-    catch (NumberFormatException _) {
-      // Reported below.
+    catch (IAE _) {
+      throw invalidValueException(name, MAX_SUBQUERY_BYTES_FORMAT, value);
     }
-    throw invalidValueException(name, MAX_SUBQUERY_BYTES_FORMAT, value);
   }
 
   /**

@@ -80,6 +80,7 @@ import org.apache.druid.sql.calcite.filtration.Filtration;
 import org.apache.druid.sql.calcite.util.CalciteTests;
 import org.apache.druid.sql.calcite.util.SqlTestFramework;
 import org.apache.druid.timeline.DataSegment;
+import org.apache.druid.timeline.SegmentId;
 import org.apache.druid.timeline.partition.LinearShardSpec;
 import org.joda.time.DateTimeZone;
 import org.joda.time.Period;
@@ -1286,7 +1287,7 @@ public class CalciteSubqueryTest extends BaseCalciteQueryTest
                                 .limit(1L)
                                 .order(Order.DESCENDING)
                                 .columns("channel", "__time")
-                                .columnTypes(ColumnType.STRING, ColumnType.STRING)
+                                .columnTypes(ColumnType.STRING, ColumnType.LONG)
                                 .context(QUERY_CONTEXT_DEFAULT)
                                 .build()
                         ),
@@ -1317,7 +1318,7 @@ public class CalciteSubqueryTest extends BaseCalciteQueryTest
     testQueryThrows(
         "SELECT  count(*) FROM wikipedia where channel = (select channel from wikipedia order by __time desc LIMIT 2 OFFSET 6)",
         RuntimeException.class,
-        "java.util.concurrent.ExecutionException: org.apache.druid.error.DruidException: Subquery expression returned more than one row"
+            "Subquery expression returned more than one row"
     );
   }
 
@@ -1701,10 +1702,7 @@ public class CalciteSubqueryTest extends BaseCalciteQueryTest
 
       super.addSegmentsToWalker(walker, jsonMapper);
       walker.add(
-          DataSegment.builder()
-              .dataSource(datasource1)
-              .interval(Intervals.ETERNITY)
-              .version("1")
+          DataSegment.builder(SegmentId.of(datasource1, Intervals.ETERNITY, "1", 0))
               .shardSpec(new LinearShardSpec(0))
               .size(0)
               .build(),
@@ -1712,10 +1710,7 @@ public class CalciteSubqueryTest extends BaseCalciteQueryTest
       );
 
       walker.add(
-          DataSegment.builder()
-                     .dataSource(datasource1)
-                     .interval(Intervals.ETERNITY)
-                     .version("1")
+          DataSegment.builder(SegmentId.of(datasource1, Intervals.ETERNITY, "1", 1))
                      .shardSpec(new LinearShardSpec(1))
                      .size(0)
                      .build(),

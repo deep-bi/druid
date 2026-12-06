@@ -183,8 +183,8 @@ public class IndexedTableJoinCursorBenchmark
                     enableFilterPushdown,
                     enableFilterRewrite,
                     enableFilterRewriteValueFilters,
-                    QueryContextParameters.ENABLE_REWRITE_JOIN_TO_FILTER.getDefaultValue().orElseThrow(),
-                    QueryContextParameters.JOIN_FILTER_REWRITE_MAX_SIZE.getDefaultValue().orElseThrow()
+                    QueryContextParameters.ENABLE_REWRITE_JOIN_TO_FILTER.getLiteralDefault(),
+                    QueryContextParameters.JOIN_FILTER_REWRITE_MAX_SIZE.getLiteralDefault()
                 ),
                 clauses,
                 VirtualColumns.EMPTY,
@@ -293,10 +293,7 @@ public class IndexedTableJoinCursorBenchmark
         interval,
         false
     );
-    final DataSegment dataSegment = DataSegment.builder()
-                                               .dataSource(dataSource)
-                                               .interval(schema.getDataInterval())
-                                               .version("1")
+    final DataSegment dataSegment = DataSegment.builder(SegmentId.of(dataSource, schema.getDataInterval(), "1", 0))
                                                .shardSpec(new LinearShardSpec(0))
                                                .size(0)
                                                .build();

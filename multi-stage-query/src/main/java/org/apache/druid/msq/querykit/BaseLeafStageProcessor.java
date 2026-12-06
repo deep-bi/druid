@@ -308,6 +308,15 @@ public abstract class BaseLeafStageProcessor extends BasicStageProcessor
   }
 
   /**
+   * Pruner that the {@link ReadableInputQueue} for this stage's base inputs uses to skip inputs that cannot contribute
+   * to the stage's output.
+   */
+  protected InputPruner getInputPruner()
+  {
+    return InputPruner.INCLUDE_ALL;
+  }
+
+  /**
    * Read base inputs, where "base" is meant in the same sense as in {@link ExecutionVertex}: the primary datasource
    * that drives query processing.
    *
@@ -349,7 +358,8 @@ public abstract class BaseLeafStageProcessor extends BasicStageProcessor
         inputNumbers,
         filteredSlices,
         context.segmentLoadAheadCount(),
-        context.workOrder().getWorkerContext().getSegmentAcquireMode(getDefaultAcquireMode())
+        context.workOrder().getWorkerContext().getSegmentAcquireMode(getDefaultAcquireMode()),
+        getInputPruner()
     );
   }
 

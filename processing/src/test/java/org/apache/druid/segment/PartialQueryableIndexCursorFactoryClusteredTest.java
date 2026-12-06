@@ -203,6 +203,40 @@ class PartialQueryableIndexCursorFactoryClusteredTest extends PartialQueryableIn
   }
 
   @Test
+  void testPrefetchAcquiresAndDownloadsOnlySurvivingGroups() throws IOException
+  {
+    final CountingRangeReader rangeReader = new CountingRangeReader(segmentDir);
+    final CountingBundleAcquirer acquirer = new CountingBundleAcquirer(directExec());
+    try (IndexAndMapper opened = openIndex(rangeReader, "prefetch_acme")) {
+      final PartialQueryableIndexCursorFactory factory = new PartialQueryableIndexCursorFactory(
+          opened.index(),
+          QueryableIndexTimeBoundaryInspector.create(opened.index()),
+          acquirer
+      );
+      final CursorBuildSpec spec = CursorBuildSpec.builder()
+                                                  .setFilter(new EqualityFilter("tenant", ColumnType.STRING, "acme", null))
+                                                  .build();
+
+      final CursorPrefetch prefetch = factory.prefetch(spec);
+      Assertions.assertTrue(prefetch.isReady());
+      Assertions.assertEquals(List.of(ACME_BUNDLE), prefetch.get().bundles());
+      Assertions.assertEquals(1, acquirer.acquiredCount(ACME_BUNDLE), "only the surviving group is held");
+      Assertions.assertEquals(0, acquirer.acquiredCount(GLOBEX_BUNDLE), "the pruned group is never touched");
+
+      final Set<String> downloaded = opened.mapper().getDownloadedFiles();
+      Assertions.assertTrue(downloaded.contains(ACME_BUNDLE + "/region"), "got: " + downloaded);
+      Assertions.assertTrue(
+          downloaded.stream().noneMatch(f -> f.startsWith(GLOBEX_BUNDLE + "/")),
+          "globex group must not be downloaded; got: " + downloaded
+      );
+
+      Assertions.assertEquals(0, acquirer.releasedCount(ACME_BUNDLE));
+      prefetch.close();
+      Assertions.assertEquals(1, acquirer.releasedCount(ACME_BUNDLE), "closing the handle releases the group hold");
+    }
+  }
+
+  @Test
   void testFilterMatchingNoGroupDownloadsNothing() throws IOException
   {
     final CountingRangeReader rangeReader = new CountingRangeReader(segmentDir);
@@ -246,6 +280,65 @@ class PartialQueryableIndexCursorFactoryClusteredTest extends PartialQueryableIn
         Assertions.assertTrue(downloaded.contains(ACME_BUNDLE + "/region"), "got: " + downloaded);
         Assertions.assertTrue(downloaded.contains(GLOBEX_BUNDLE + "/region"), "got: " + downloaded);
       }
+    }
+  }
+
+  @Test
+  void testServableBundlesDropsUnservedGroups() throws IOException
+  {
+    final CountingRangeReader rangeReader = new CountingRangeReader(segmentDir);
+    try (IndexAndMapper opened = openIndex(rangeReader, "servable_acme")) {
+      final PartialSegmentFileMapperV10 mapper = opened.mapper();
+      final PartialQueryableIndexCursorFactory factory = new PartialQueryableIndexCursorFactory(
+          opened.index(),
+          QueryableIndexTimeBoundaryInspector.create(opened.index()),
+          noOpAcquirer(directExec()),
+          ACME_BUNDLE::equals
+      );
+
+      try (AsyncCursorHolder asyncHolder = factory.makeCursorHolderAsync(CursorBuildSpec.FULL_SCAN);
+           CursorHolder holder = asyncHolder.release()) {
+        // the unserved globex group is left out entirely, rather than nil-ed
+        Assertions.assertEquals(
+            List.of(List.of("acme", "us-east-1"), List.of("acme", "us-west-2")),
+            scanTenantRegion(holder)
+        );
+        final Set<String> downloaded = mapper.getDownloadedFiles();
+        Assertions.assertTrue(
+            downloaded.stream().noneMatch(f -> f.startsWith(GLOBEX_BUNDLE + "/")),
+            "unserved globex group must not be downloaded; got: " + downloaded
+        );
+      }
+
+      // sync path drops the unserved group too, even once it is resident
+      mapper.fetchFiles(mapper.getSegmentFileMetadata().getFiles().keySet());
+      try (CursorHolder holder = factory.makeCursorHolder(CursorBuildSpec.FULL_SCAN)) {
+        Assertions.assertEquals(
+            List.of(List.of("acme", "us-east-1"), List.of("acme", "us-west-2")),
+            scanTenantRegion(holder)
+        );
+      }
+    }
+  }
+
+  @Test
+  void testNoServableGroupsDownloadsNothing() throws IOException
+  {
+    final CountingRangeReader rangeReader = new CountingRangeReader(segmentDir);
+    try (IndexAndMapper opened = openIndex(rangeReader, "servable_none")) {
+      final PartialQueryableIndexCursorFactory factory = new PartialQueryableIndexCursorFactory(
+          opened.index(),
+          QueryableIndexTimeBoundaryInspector.create(opened.index()),
+          noOpAcquirer(directExec()),
+          bundle -> false
+      );
+      rangeReader.resetCount();
+      try (AsyncCursorHolder asyncHolder = factory.makeCursorHolderAsync(CursorBuildSpec.FULL_SCAN);
+           CursorHolder holder = asyncHolder.release()) {
+        Assertions.assertTrue(scanTenantRegion(holder).isEmpty());
+      }
+      Assertions.assertEquals(0, rangeReader.getReadCount());
+      Assertions.assertTrue(opened.mapper().getDownloadedFiles().isEmpty());
     }
   }
 

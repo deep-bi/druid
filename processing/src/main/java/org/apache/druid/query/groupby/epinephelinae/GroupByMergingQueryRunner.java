@@ -262,9 +262,15 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
                                       @SuppressWarnings("unused")
                                       Closeable grouperReleaser = grouperHolder.increment()
                                   ) {
-                                    // Return true if OK, false if resources were exhausted.
-                                    return input.run(queryPlusForRunners, responseContext)
-                                                .accumulate(AggregateResult.ok(), accumulator);
+                                    try {
+                                      // Return false if resources were exhausted.
+                                      return input.run(queryPlusForRunners, responseContext)
+                                                  .accumulate(AggregateResult.ok(), accumulator);
+                                    }
+                                    finally {
+                                      // Clear worker references before releasing the grouper and its merge buffer.
+                                      grouper.clearThreadLocalState();
+                                    }
                                   }
                                   catch (QueryInterruptedException | QueryTimeoutException e) {
                                     throw e;
@@ -405,6 +411,9 @@ public class GroupByMergingQueryRunner implements QueryRunner<ResultRow>
       // Nested per-segment future timeout
       if (cause instanceof TimeoutException) {
         throw new QueryTimeoutException(StringUtils.nonStrictFormat("Query timeout, cancelling pending results for query [%s]. Per-segment timeout exceeded.", query.getId()));
+      }
+      if (cause instanceof DruidException) {
+        throw (DruidException) cause;
       }
       throw new RuntimeException(e);
     }

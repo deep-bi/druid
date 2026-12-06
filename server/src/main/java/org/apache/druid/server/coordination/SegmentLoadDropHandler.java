@@ -228,7 +228,8 @@ public class SegmentLoadDropHandler
       final SegmentDropLatch priorLatch = segmentDropLatches.putIfAbsent(segment, dropLatch);
 
       if (priorLatch != null) {
-        log.warn("Cannot drop segment[%s] that already has a drop pending. Ignoring.", segment.getId());
+        log.info("Segment[%s] that already has a drop pending. Ignoring.", segment.getId());
+        result = SegmentChangeStatus.success();
         return;
       }
 
@@ -308,12 +309,22 @@ public class SegmentLoadDropHandler
 
     CustomSettableFuture future = new CustomSettableFuture(waitingFutures, statuses);
 
+    if (!isAnyRequestDone) {
+      synchronized (waitingFutures) {
+        // A request may have finished after its status was checked above, in which case its callback has already
+        // called resolveWaitingFutures() and would never resolve this future. Check again while holding the lock that
+        // resolveWaitingFutures() uses, so that the future is registered only if no request has finished yet.
+        isAnyRequestDone = statuses.values().stream().anyMatch(
+            status -> status.get().getState() != SegmentChangeStatus.State.PENDING
+        );
+        if (!isAnyRequestDone) {
+          waitingFutures.add(future);
+        }
+      }
+    }
+
     if (isAnyRequestDone) {
       future.resolve();
-    } else {
-      synchronized (waitingFutures) {
-        waitingFutures.add(future);
-      }
     }
 
     return future;

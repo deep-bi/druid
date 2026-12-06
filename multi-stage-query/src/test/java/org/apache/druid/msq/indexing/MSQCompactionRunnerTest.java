@@ -197,6 +197,53 @@ public class MSQCompactionRunnerTest
   }
 
   @Test
+  public void testRangePartitioningCompactionAsksToFailRatherThanFallBack() throws JsonProcessingException
+  {
+    // MSQ ingestion quietly falls back to dynamic partitioning when the data turns out to hold multi-valued fields.
+    // Compaction cannot live with that: the segments would disagree with the partitionsSpec its config asks for, so
+    // the interval would never read as compacted and would be resubmitted on every coordinator run.
+    final CompactionTask rangePartitioned = createCompactionTask(
+        new DimensionRangePartitionsSpec(TARGET_ROWS_PER_SEGMENT, null, PARTITION_DIMENSIONS, false),
+        null,
+        Collections.emptyMap(),
+        null,
+        null
+    );
+    final List<MSQControllerTask> tasks = MSQ_COMPACTION_RUNNER.createMsqControllerTasks(
+        rangePartitioned,
+        INTERVAL_DATASCHEMAS
+    );
+    Assertions.assertEquals(
+        true,
+        Iterables.getOnlyElement(tasks)
+                 .getContext()
+                 .get(QueryContextParameters.FAIL_ON_MULTI_VALUED_RANGE_PARTITION.getName())
+    );
+  }
+
+  @Test
+  public void testDynamicPartitioningCompactionKeepsTheFallback() throws JsonProcessingException
+  {
+    // Nothing to disagree with: dynamic partitioning is what the fallback would have produced anyway.
+    final CompactionTask dynamicPartitioned = createCompactionTask(
+        new DynamicPartitionsSpec(3, null),
+        null,
+        Collections.emptyMap(),
+        null,
+        null
+    );
+    final List<MSQControllerTask> tasks = MSQ_COMPACTION_RUNNER.createMsqControllerTasks(
+        dynamicPartitioned,
+        INTERVAL_DATASCHEMAS
+    );
+    Assertions.assertNull(
+        Iterables.getOnlyElement(tasks)
+                 .getContext()
+                 .get(QueryContextParameters.FAIL_ON_MULTI_VALUED_RANGE_PARTITION.getName())
+    );
+  }
+
+  @Test
   public void testHashedPartitionsSpecIsInvalid()
   {
     CompactionTask compactionTask = createCompactionTask(
@@ -584,6 +631,63 @@ public class MSQCompactionRunnerTest
   }
 
   @Test
+  public void testTimeAmongTheDimensionsIsGroupedUnderTheVirtualTimeColumn() throws JsonProcessingException
+  {
+    // A schema that is not sorted by time carries __time among its dimensions. Naming an output __time is a
+    // restriction of group-by rather than of scan, so this only arises for a layout that compacts by grouping, and
+    // without a query granularity there is no granularity virtual column to do the renaming.
+    final List<DimensionSchema> dimensions =
+        ImmutableList.of(STRING_DIMENSION, new LongDimensionSchema(ColumnHolder.TIME_COLUMN_NAME));
+
+    final CompactionTask task = createCompactionTask(
+        new DynamicPartitionsSpec(3, null),
+        null,
+        Collections.emptyMap(),
+        null,
+        null
+    );
+
+    final CombinedDataSchema dataSchema = new CombinedDataSchema(
+        DATA_SOURCE,
+        new TimestampSpec(TIMESTAMP_COLUMN, null, null),
+        DimensionsSpec.builder().setDimensions(dimensions).setForceSegmentSortByTime(false).build(),
+        AGGREGATORS.toArray(new AggregatorFactory[0]),
+        new UniformGranularitySpec(
+            SEGMENT_GRANULARITY.getDefaultGranularity(),
+            // no query granularity, so nothing else renames __time
+            null,
+            Collections.singletonList(COMPACTION_INTERVAL)
+        ),
+        null,
+        null,
+        null
+    );
+
+    final GroupByQuery groupByQuery = (GroupByQuery) Iterables.getOnlyElement(
+        MSQ_COMPACTION_RUNNER.createMsqControllerTasks(
+            task,
+            Map.of(new MultipleIntervalSegmentSpec(List.of(COMPACTION_INTERVAL)), dataSchema)
+        )
+    ).getQuerySpec().getQuery();
+
+    Assertions.assertTrue(
+        groupByQuery.getDimensions()
+                    .stream()
+                    .anyMatch(
+                        dim -> ColumnHolder.TIME_COLUMN_NAME.equals(dim.getDimension())
+                               && MSQCompactionRunner.TIME_VIRTUAL_COLUMN.equals(dim.getOutputName())
+                    ),
+        groupByQuery.getDimensions()::toString
+    );
+    Assertions.assertTrue(
+        groupByQuery.getDimensions()
+                    .stream()
+                    .noneMatch(dim -> ColumnHolder.TIME_COLUMN_NAME.equals(dim.getOutputName())),
+        groupByQuery.getDimensions()::toString
+    );
+  }
+
+  @Test
   public void testCompactionConfigWithProjectionsProducesCorrectSpec() throws JsonProcessingException
   {
     DimFilter dimFilter = new SelectorDimFilter("dim1", "foo", null);
@@ -690,7 +794,8 @@ public class MSQCompactionRunnerTest
         ),
         null,
         null,
-        baseTable
+        baseTable,
+        null
     );
 
     List<MSQControllerTask> msqControllerTasks = MSQ_COMPACTION_RUNNER.createMsqControllerTasks(
@@ -831,7 +936,7 @@ public class MSQCompactionRunnerTest
   {
     return new MSQTuningConfig(
         1,
-        QueryContextParameters.MAX_ROWS_IN_MEMORY.getDefaultValue().orElseThrow(),
+        QueryContextParameters.MAX_ROWS_IN_MEMORY.getLiteralDefault(),
         MAX_ROWS_PER_SEGMENT,
         null,
         createIndexSpec()
