@@ -16,8 +16,8 @@
 #--------------------------------------------------------------------
 
 # Pushes the tested image archive as <repository>:<version> without changing its digest, then checks the
-# registry digest and pulls the image back. A version tag that already exists is never pushed again:
-# the run keeps the existing image and says so.
+# registry digest of the image index and pulls the image of every platform back. A version tag that
+# already exists is never pushed again: the run keeps the existing image and says so.
 #
 # Environment:
 #   WORK_DIR          working directory with release.json, and build.json plus image.oci.tar when this run
@@ -53,10 +53,8 @@ if [[ "${REGISTRY}" != docker.io ]]; then
 fi
 
 built_digest=""
-config_digest=""
 if [[ -f "${WORK_DIR}/build.json" ]]; then
-  built_digest="$(jq -r '.manifest_digest' "${WORK_DIR}/build.json")"
-  config_digest="$(jq -r '.config_digest' "${WORK_DIR}/build.json")"
+  built_digest="$(jq -r '.index_digest' "${WORK_DIR}/build.json")"
 fi
 
 existing="$(registry_digest "${REGISTRY}" "${IMAGE_REPOSITORY}" "${version}")"
@@ -81,7 +79,9 @@ else
     fail "${reference} does not exist and this run has no image to push"
   fi
   log "Pushing ${reference}"
-  skopeo copy --preserve-digests "${skopeo_args[@]}" "oci-archive:${WORK_DIR}/image.oci.tar" "docker://${reference}"
+  # Without --multi-arch all, skopeo would push only the image of the runner's platform.
+  skopeo copy --multi-arch all --preserve-digests "${skopeo_args[@]}" \
+    "oci-archive:${WORK_DIR}/image.oci.tar" "docker://${reference}"
   digest="$(registry_digest "${REGISTRY}" "${IMAGE_REPOSITORY}" "${version}")"
   if [[ "${digest}" != "${built_digest}" ]]; then
     fail "The registry reports ${digest:-nothing} for ${reference}, but the tested image is ${built_digest}"
@@ -89,25 +89,29 @@ else
   status=pushed
 fi
 
-# Pull the published image back by digest and compare its configuration with the tested one.
-pulled_config=""
+# Pull the image of every platform back by digest and compare its configuration with the tested one. The
+# index digest above already pins the platform digests.
+pulled_back='[]'
 if [[ -n "${built_digest}" && ( "${status}" == pushed || "${status}" == already-pushed ) ]]; then
-  docker pull --quiet "${REGISTRY}/${IMAGE_REPOSITORY}@${digest}" > /dev/null
-  pulled_id="$(docker image inspect --format '{{.Id}}' "${REGISTRY}/${IMAGE_REPOSITORY}@${digest}")"
-  if [[ "${pulled_id}" != "${config_digest}" && "${pulled_id}" != "${digest}" ]]; then
-    fail "The pulled image ${pulled_id} is not the tested image (config ${config_digest})"
-  fi
-  pulled_config="${config_digest}"
-  log "Pulled ${REGISTRY}/${IMAGE_REPOSITORY}@${digest} back; it is the tested image"
+  while IFS= read -r built; do
+    platform="$(jq -r '.platform' <<< "${built}")"
+    config_digest="$(jq -r '.config_digest' <<< "${built}")"
+    pulled="${REGISTRY}/${IMAGE_REPOSITORY}@$(jq -r '.manifest_digest' <<< "${built}")"
+    pull_image "${pulled}" "${platform}" "${config_digest}"
+    docker image rm "${pulled}" > /dev/null
+    pulled_back="$(jq -c --arg platform "${platform}" --arg config "${config_digest}" \
+      '. + [{platform: $platform, config_digest: $config}]' <<< "${pulled_back}")"
+    log "Pulled ${pulled} back; it is the tested ${platform} image"
+  done < <(jq -c '.platforms[]' "${WORK_DIR}/build.json")
 fi
 
 jq -n --arg registry "${REGISTRY}" --arg reference "${reference}" --arg status "${status}" \
-  --arg digest "${digest}" --arg built_digest "${built_digest}" --arg pulled_config "${pulled_config}" '{
+  --arg digest "${digest}" --arg built_digest "${built_digest}" --argjson pulled_back "${pulled_back}" '{
     registry: $registry,
     reference: $reference,
     status: $status,
     digest: $digest,
     built_digest: $built_digest,
-    pulled_back_config: $pulled_config
+    pulled_back: $pulled_back
   }' > "${WORK_DIR}/publish.json"
 set_output digest "${digest}"

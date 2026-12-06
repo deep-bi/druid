@@ -17,8 +17,8 @@
 
 # Writes the release evidence of a run (policy section 7.1) to evidence.json and to the job summary: tag,
 # source commit, the release re-check before the push, asset checksums, the jars the Dockerfile links,
-# image digest, base image digests, test results, floating tags and the run URL. Every part is optional,
-# so a failed run still reports what it got to.
+# image digests, base image digests, the test results of each platform, floating tags and the run URL.
+# Every part is optional, so a failed run still reports what it got to.
 #
 # Environment:
 #   WORK_DIR  working directory with the JSON files of the other steps
@@ -41,10 +41,17 @@ part() {
   fi
 }
 
+# The smoke test of each platform writes smoke-<arch>.json, in the job that runs it.
+tests='{}'
+for platform in "${IMAGE_PLATFORMS[@]}"; do
+  tests="$(jq -c --arg platform "${platform}" --argjson smoke "$(part "smoke-$(platform_arch "${platform}").json")" \
+    'if $smoke == null then . else . + {($platform): $smoke} end' <<< "${tests}")"
+done
+
 jq -n --arg run_url "${run_url}" --arg stage "${STAGE}" \
   --argjson release "$(part release.json)" --argjson release_check "$(part release-check.json)" \
   --argjson assets "$(part assets-evidence.json)" --argjson dedupe "$(part dedupe.json)" \
-  --argjson build "$(part build.json)" --argjson smoke "$(part smoke.json)" \
+  --argjson build "$(part build.json)" --argjson tests "${tests}" \
   --argjson publish "$(part publish.json)" --argjson floating "$(part floating.json)" '{
     stage: $stage,
     run_url: $run_url,
@@ -53,7 +60,7 @@ jq -n --arg run_url "${run_url}" --arg stage "${STAGE}" \
     assets: $assets,
     jar_dedupe: $dedupe,
     image: $build,
-    tests: $smoke,
+    tests: (if $tests == {} then null else $tests end),
     publish: $publish,
     floating_tags: $floating
   }' > "${WORK_DIR}/evidence.json"
@@ -77,11 +84,7 @@ markdown="$(jq -r '
     else empty end),
     "| Run | \(.run_url) |",
     (if .image then
-      "| Image digest | \(.image.manifest_digest | code) (\(.image.platform)) |",
-      "| Image config | \(.image.config_digest | code) |",
-      "| Compressed size | \(.image.compressed_size) bytes |",
-      "| Runtime base verified | \(.image.runtime_base_verified | yesno) |",
-      "| /bin/bash SHA-256 | \(.image.bash_static_sha256 | code) |"
+      "| Image digest | \(.image.index_digest | code), an image index for \(.image.platforms | map(.platform) | join(" and ")) |"
     else empty end),
     (if .jar_dedupe then
       "| Jar links | \(.jar_dedupe.linked) jars link to the first jar of the same name, as in the Dockerfile\(
@@ -106,6 +109,12 @@ markdown="$(jq -r '
       ""
     else empty end),
     (if .image then
+      "### Platforms",
+      "",
+      "| Platform | Manifest digest | Config digest | Compressed size | Runtime base verified | /bin/bash SHA-256 |",
+      "| --- | --- | --- | --- | --- | --- |",
+      (.image.platforms[] | "| \(.platform) | \(.manifest_digest | code) | \(.config_digest | code) | \(.compressed_size) bytes | \(.runtime_base_verified | yesno) | \(.bash_static_sha256 | code) |"),
+      "",
       "### Base images",
       "",
       "| Image | Digest |",
@@ -114,12 +123,13 @@ markdown="$(jq -r '
       ""
     else empty end),
     (if .tests then
-      "### Tests",
-      "",
-      "| Check | Result | Detail |",
-      "| --- | --- | --- |",
-      (.tests[] | "| \(.check) | \(.result) | \(.detail) |"),
-      ""
+      (.tests | to_entries[] |
+        "### Tests on \(.key)",
+        "",
+        "| Check | Result | Detail |",
+        "| --- | --- | --- |",
+        (.value[] | "| \(.check) | \(.result) | \(.detail) |"),
+        "")
     else empty end),
     (if .floating_tags then
       "### Floating tags",

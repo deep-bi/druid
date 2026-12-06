@@ -15,25 +15,89 @@
 # limitations under the License.
 #--------------------------------------------------------------------
 
-# Fake skopeo for run-tests.sh. "skopeo copy [options] docker://<registry>/<repository>@<digest>
-# docker://<registry>/<repository>:<tag>" points the tag at the digest in the file registry of the fake
-# curl, $FAKE_REGISTRY/<registry>/<repository>/<tag>.
+# Fake skopeo for run-tests.sh, answering in the file registry of the fake curl:
+# $FAKE_REGISTRY/<registry>/<repository>/<tag or digest> holds the digest a reference resolves to.
+#
+# "skopeo copy [options] docker://<registry>/<repository>@<digest> docker://<registry>/<repository>:<tag>"
+# points the tag at the digest.
+#
+# "skopeo [--override-os <os>] [--override-arch <arch>] copy [options] oci-archive:<file>
+# docker://<registry>/<repository>:<tag>" pushes the image index an OCI archive holds, the way buildx
+# writes it. With --multi-arch all, the tag points at the index; otherwise only the image of the override
+# platform, or of linux/amd64, is pushed and tagged. Each pushed image is also stored by digest, and
+# images/<digest>.json in its repository holds its config digest and platform for the fake docker.
 
 set -euo pipefail
+
+os=linux
+arch=amd64
+while [[ "${1:-}" == --override-* ]]; do
+  case "$1" in
+    --override-os) os=$2 ;;
+    --override-arch) arch=$2 ;;
+    *) echo "fake skopeo: unsupported option $1" >&2; exit 2 ;;
+  esac
+  shift 2
+done
 
 if [[ "${1:-}" != copy || $# -lt 3 ]]; then
   echo "fake skopeo: unsupported command: $*" >&2
   exit 2
 fi
+multi_arch=system
+args=("${@:2:$#-3}")
+for i in "${!args[@]}"; do
+  if [[ "${args[i]}" == --multi-arch ]]; then
+    multi_arch="${args[i+1]}"
+  fi
+done
 from="${*: -2:1}"
 to="${*: -1}"
-from="${from#docker://}"
 to="${to#docker://}"
-if [[ "${from}" != *@* || "${to}" == *@* ]]; then
-  echo "fake skopeo: expected a copy from a digest to a tag, got ${from} -> ${to}" >&2
+if [[ "${to}" == *@* ]]; then
+  echo "fake skopeo: expected a copy to a tag, got ${to}" >&2
   exit 2
 fi
+repository="${FAKE_REGISTRY:?FAKE_REGISTRY is not set}/${to%:*}"
+mkdir -p "${repository}/images"
 
-target="${FAKE_REGISTRY:?FAKE_REGISTRY is not set}/${to%:*}/${to##*:}"
-mkdir -p "$(dirname "${target}")"
-echo "${from##*@}" > "${target}"
+case "${from}" in
+  docker://*@*)
+    from="${from#docker://}"
+    echo "${from##*@}" > "${repository}/${to##*:}"
+    ;;
+  oci-archive:*)
+    archive="${from#oci-archive:}"
+    index_digest="$(tar -xOf "${archive}" index.json | jq -r '.manifests[0].digest')"
+    index="$(tar -xOf "${archive}" "blobs/sha256/${index_digest#sha256:}")"
+    # push <manifest digest> <platform>: stores one image by digest.
+    push() {
+      local config
+      config="$(tar -xOf "${archive}" "blobs/sha256/${1#sha256:}" | jq -r '.config.digest')"
+      echo "$1" > "${repository}/$1"
+      jq -n --arg config "${config}" --arg platform "$2" '{config: $config, platform: $platform}' \
+        > "${repository}/images/$1.json"
+    }
+    if [[ "${multi_arch}" == all ]]; then
+      while IFS=$'\t' read -r digest platform; do
+        push "${digest}" "${platform}"
+      done < <(jq -r '.manifests[] | [.digest, "\(.platform.os)/\(.platform.architecture)"] | @tsv' <<< "${index}")
+      echo "${index_digest}" > "${repository}/${index_digest}"
+      echo "${index_digest}" > "${repository}/${to##*:}"
+    else
+      digest="$(jq -r --arg platform "${os}/${arch}" \
+        'first(.manifests[] | select("\(.platform.os)/\(.platform.architecture)" == $platform)) | .digest' \
+        <<< "${index}")"
+      if [[ -z "${digest}" ]]; then
+        echo "fake skopeo: no image for ${os}/${arch} in ${archive}" >&2
+        exit 1
+      fi
+      push "${digest}" "${os}/${arch}"
+      echo "${digest}" > "${repository}/${to##*:}"
+    fi
+    ;;
+  *)
+    echo "fake skopeo: expected a copy from a digest or an OCI archive, got ${from}" >&2
+    exit 2
+    ;;
+esac

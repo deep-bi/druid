@@ -113,14 +113,14 @@ images 38.0.0-deepbi3 37.0.0-deepbi6 31.0.2-patch10
 expect "backfill on 31.x moves 31.0-latest" "31.0.2-patch10" "$(target 31.0)"
 expect "backfill on 31.x keeps latest on the newest image" "38.0.0-deepbi3" "$(target all)"
 
-# Publish job scripts. recheck-release.sh, publish.sh and floating-tags.sh run against the gh, curl and
-# skopeo of fake-bin, which answer from files: the GitHub API under FAKE_GH, the registries under
-# FAKE_REGISTRY.
+# Publish job scripts. recheck-release.sh, publish.sh, floating-tags.sh and load-candidate.sh run against
+# the gh, curl, skopeo and docker of fake-bin, which answer from files: the GitHub API under FAKE_GH, the
+# registries under FAKE_REGISTRY, the images the engine pulled under FAKE_DOCKER.
 
 FAKE_BIN="${HERE}/fake-bin"
 SCRIPTS="${HERE}/.."
 WORK="${TMP}/work"
-export FAKE_GH="${TMP}/gh" FAKE_REGISTRY="${TMP}/registry"
+export FAKE_GH="${TMP}/gh" FAKE_REGISTRY="${TMP}/registry" FAKE_DOCKER="${TMP}/docker-engine"
 BUILT=1111111111111111111111111111111111111111
 OTHER=2222222222222222222222222222222222222222
 ANNOTATED=3333333333333333333333333333333333333333
@@ -214,7 +214,7 @@ edit_release() {
 # pushed its image. Docker Hub also has 37.0.0-deepbi6, 38.0.0-deepbi3 and the pre-release 39.0.0-deepbi1,
 # and the floating tags are where the previous runs left them.
 scenario() {
-  rm -rf "${FAKE_GH}" "${FAKE_REGISTRY}" "${WORK}"
+  rm -rf "${FAKE_GH}" "${FAKE_REGISTRY}" "${FAKE_DOCKER}" "${WORK}"
   mkdir -p "${WORK}"
   jq -n --arg commit "${BUILT}" '{tag: "v38.0.0-deepbi4", version: "38.0.0-deepbi4", line: "38.0",
     commit: $commit, release_id: 104, draft: false, prerelease: false, dry_run: false, update_latest: true}' \
@@ -431,6 +431,165 @@ edit_release '.prerelease = true | .dry_run = true'
 run_script floating-tags.sh REGISTRY=localhost:5000 2> /dev/null
 expect "a dry run of a pre-release moves no tag" "38.0.0-deepbi4 is a pre-release" \
   "$(jq -r '.skipped' "${WORK}/floating.json")"
+
+# Image platforms and archives
+
+expect "the architecture of an image platform" arm64 "$(platform_arch linux/arm64)"
+expect_refusal "refuses a platform the images don't have" "linux/s390x is not an image platform" \
+  platform_arch linux/s390x
+
+# blob <layout dir> <content>: stores a blob in an OCI layout and prints its digest.
+blob() {
+  local digest
+  digest="sha256:$(printf '%s' "$2" | sha256sum | cut -d' ' -f1)"
+  printf '%s' "$2" > "$1/blobs/sha256/${digest#sha256:}"
+  echo "${digest}"
+}
+
+# oci_archive <file> [--manifest] <os/arch>...: writes an OCI archive the way a multi-platform buildx build
+# writes it: index.json holds one image index, with an image manifest for each platform. With --manifest,
+# index.json holds the manifest of the first platform itself, as after a single-platform build.
+oci_archive() {
+  local file=$1 single=false layout platform layer config manifest top manifests='[]'
+  shift
+  if [[ "$1" == --manifest ]]; then
+    single=true
+    shift
+  fi
+  layout="$(mktemp -d "${TMP}/layout.XXXXXX")"
+  mkdir -p "${layout}/blobs/sha256"
+  for platform in "$@"; do
+    layer="$(blob "${layout}" "layer of ${platform}")"
+    config="$(blob "${layout}" "$(jq -cn --arg os "${platform%/*}" --arg arch "${platform#*/}" --arg layer "${layer}" \
+      '{architecture: $arch, os: $os, rootfs: {type: "layers", diff_ids: [$layer]}}')")"
+    manifest="$(blob "${layout}" "$(jq -cn --arg config "${config}" --arg layer "${layer}" '{
+      schemaVersion: 2,
+      mediaType: "application/vnd.oci.image.manifest.v1+json",
+      config: {mediaType: "application/vnd.oci.image.config.v1+json", digest: $config, size: 100},
+      layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $layer, size: 1000}]
+    }')")"
+    manifests="$(jq -c --arg digest "${manifest}" --arg os "${platform%/*}" --arg arch "${platform#*/}" \
+      '. + [{mediaType: "application/vnd.oci.image.manifest.v1+json", digest: $digest, size: 500,
+        platform: {architecture: $arch, os: $os}}]' <<< "${manifests}")"
+  done
+  if [[ "${single}" == true ]]; then
+    top="$(jq -c '.[0] | del(.platform)' <<< "${manifests}")"
+  else
+    top="$(blob "${layout}" "$(jq -cn --argjson manifests "${manifests}" \
+      '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: $manifests}')")"
+    top="$(jq -cn --arg digest "${top}" '{mediaType: "application/vnd.oci.image.index.v1+json", digest: $digest, size: 300}')"
+  fi
+  jq -n --argjson top "${top}" '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json",
+    manifests: [$top + {annotations: {"org.opencontainers.image.ref.name": "fixture"}}]}' > "${layout}/index.json"
+  echo '{"imageLayoutVersion": "1.0.0"}' > "${layout}/oci-layout"
+  tar -C "${layout}" -cf "${file}" oci-layout index.json blobs
+}
+
+oci_archive "${TMP}/image.oci.tar" linux/amd64 linux/arm64
+images="$(oci_archive_images "${TMP}/image.oci.tar")"
+expect "a two-platform archive holds an image for each platform" "linux/amd64 linux/arm64" \
+  "$(jq -r '[.platforms[].platform] | join(" ")' <<< "${images}")"
+expect "the index digest is what index.json points at" \
+  "$(tar -xOf "${TMP}/image.oci.tar" index.json | jq -r '.manifests[0].digest')" "$(jq -r '.index_digest' <<< "${images}")"
+manifest="$(jq -r '.platforms[1].manifest_digest' <<< "${images}")"
+expect "each platform has the config of its own manifest" \
+  "$(tar -xOf "${TMP}/image.oci.tar" "blobs/sha256/${manifest#sha256:}" | jq -r '.config.digest')" \
+  "$(jq -r '.platforms[1].config_digest' <<< "${images}")"
+expect "and its compressed size" "1000 1000" "$(jq -r '[.platforms[].compressed_size] | join(" ")' <<< "${images}")"
+oci_archive "${TMP}/reversed.oci.tar" linux/arm64 linux/amd64
+expect "the platforms come in the order of IMAGE_PLATFORMS" "linux/amd64 linux/arm64" \
+  "$(oci_archive_images "${TMP}/reversed.oci.tar" | jq -r '[.platforms[].platform] | join(" ")')"
+oci_archive "${TMP}/single.oci.tar" --manifest linux/amd64
+expect_refusal "refuses the archive of a single-platform build" "Expected an image index in single.oci.tar" \
+  oci_archive_images "${TMP}/single.oci.tar"
+oci_archive "${TMP}/amd64.oci.tar" linux/amd64
+expect_refusal "refuses an index without linux/arm64" "holds linux/amd64, expected linux/amd64 linux/arm64" \
+  oci_archive_images "${TMP}/amd64.oci.tar"
+oci_archive "${TMP}/attested.oci.tar" linux/amd64 linux/arm64 unknown/unknown
+expect_refusal "refuses an index with an attestation manifest" "holds linux/amd64 linux/arm64 unknown/unknown" \
+  oci_archive_images "${TMP}/attested.oci.tar"
+oci_archive "${TMP}/twice.oci.tar" linux/amd64 linux/arm64 linux/arm64
+expect_refusal "refuses an index with a platform twice" "holds linux/amd64 linux/arm64 linux/arm64" \
+  oci_archive_images "${TMP}/twice.oci.tar"
+
+# Pushing the image index
+
+# built_image: the archive and build.json of v38.0.0-deepbi4 as build-image.sh leaves them in WORK.
+built_image() {
+  oci_archive "${WORK}/image.oci.tar" linux/amd64 linux/arm64
+  oci_archive_images "${WORK}/image.oci.tar" | jq '{
+    index_digest,
+    platforms: (.platforms | map(. + {candidate: "localhost:5000/candidate/druid@\(.manifest_digest)",
+      runtime_base_verified: true, bash_static_sha256: "b45h"})),
+    base_images: [{image: "gcr.io/distroless/java21-debian12", digest: "sha256:ba5e"}]
+  }' > "${WORK}/build.json"
+  index_digest="$(jq -r '.index_digest' "${WORK}/build.json")"
+}
+
+pulled_back() {
+  jq -r '[.pulled_back[].platform] | join(" ")' "${WORK}/publish.json"
+}
+
+scenario
+rm "${FAKE_REGISTRY}/docker.io/deepbi/druid/38.0.0-deepbi4"
+built_image
+run_script recheck-release.sh 2> /dev/null
+run_script publish.sh 2> /dev/null
+expect "publish.sh pushes the image index" "pushed ${index_digest} ${index_digest}" \
+  "$(jq -r '"\(.status) \(.digest) \(.built_digest)"' "${WORK}/publish.json")"
+expect "the version tag points at the index" "${index_digest}" "$(tag_digests docker.io 38.0.0-deepbi4)"
+expect "and the image of every platform is pulled back" "linux/amd64 linux/arm64" "$(pulled_back)"
+expect "then removed from the engine" 0 "$(find "${FAKE_DOCKER}" -type f | wc -l)"
+run_script publish.sh 2> /dev/null
+expect "a second run finds the tested image pushed" "already-pushed ${index_digest} linux/amd64 linux/arm64" \
+  "$(jq -r '"\(.status) \(.digest)"' "${WORK}/publish.json") $(pulled_back)"
+
+scenario
+built_image
+run_script recheck-release.sh 2> /dev/null
+run_script publish.sh 2> /dev/null
+expect "a version tag with another image stays" "existing-different sha256:d384 sha256:d384" \
+  "$(jq -r '"\(.status) \(.digest)"' "${WORK}/publish.json") $(tag_digests docker.io 38.0.0-deepbi4)"
+expect "and nothing is pulled back" "" "$(pulled_back)"
+
+scenario
+rm "${FAKE_REGISTRY}/docker.io/deepbi/druid/38.0.0-deepbi4"
+built_image
+run_script publish.sh REGISTRY=localhost:5000 2> /dev/null
+expect "a dry run pushes the index to the local registry only" "${index_digest} none" \
+  "$(tag_digests localhost:5000 38.0.0-deepbi4) $(tag_digests docker.io 38.0.0-deepbi4)"
+
+# Loading one platform on a runner of that platform
+
+scenario
+built_image
+arm64="$(jq -r '.platforms[] | select(.platform == "linux/arm64") | .manifest_digest' "${WORK}/build.json")"
+run_script load-candidate.sh PLATFORM=linux/arm64 FAKE_ENGINE=linux/arm64 2> /dev/null
+expect "load-candidate.sh pushes the arm64 image alone to the local registry" "${arm64}" \
+  "$(cat "${FAKE_REGISTRY}/localhost:5000/candidate/druid/38.0.0-deepbi4" 2> /dev/null)"
+expect "and the engine holds it" linux/arm64 \
+  "$(with_fakes docker image inspect --format '{{.Os}}/{{.Architecture}}' "localhost:5000/candidate/druid@${arm64}")"
+expect_refusal "load-candidate.sh refuses a platform the images don't have" "linux/s390x is not an image platform" \
+  run_script load-candidate.sh PLATFORM=linux/s390x
+jq '.index_digest = "sha256:0ther"' "${WORK}/build.json" > "${WORK}/build.next" && mv "${WORK}/build.next" "${WORK}/build.json"
+expect_refusal "load-candidate.sh refuses an archive of another build" "not the one of build.json" \
+  run_script load-candidate.sh PLATFORM=linux/arm64
+
+# The summary of a two-platform image
+
+scenario
+built_image
+echo '[{"check": "Platform", "result": "pass", "detail": "x86_64"}]' > "${WORK}/smoke-amd64.json"
+echo '[{"check": "Platform", "result": "pass", "detail": "aarch64"}]' > "${WORK}/smoke-arm64.json"
+summary="$(run_script summary.sh GITHUB_STEP_SUMMARY= 2> /dev/null)"
+expect "the summary names the image index and its platforms" \
+  "| Image digest | \`${index_digest}\`, an image index for linux/amd64 and linux/arm64 |" \
+  "$(grep -F '| Image digest |' <<< "${summary}")"
+expect "with a row for each platform" 2 "$(grep -cE '^\| linux/(amd64|arm64) \| `sha256:' <<< "${summary}")"
+expect "and the tests of each platform" "### Tests on linux/amd64|### Tests on linux/arm64" \
+  "$(grep '^### Tests on' <<< "${summary}" | paste -sd '|' -)"
+expect "evidence.json keeps the tests by platform" "x86_64 aarch64" \
+  "$(jq -r '"\(.tests["linux/amd64"][0].detail) \(.tests["linux/arm64"][0].detail)"' "${WORK}/evidence.json")"
 
 # Checksums
 
