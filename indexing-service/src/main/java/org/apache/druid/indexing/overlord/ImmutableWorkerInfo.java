@@ -136,7 +136,11 @@ public class ImmutableWorkerInfo
           currParallelIndexCapacityUsed += requiredCapacity;
         }
 
-        currCapacityUsedByTaskType.merge(announcement.getTaskType(), 1, Integer::sum);
+        // HttpRemoteTaskRunner announces tasks that it rediscovered after an Overlord restart without a task type,
+        // until the worker's first sync. A null key would make this worker info fail to serialize.
+        if (announcement.getTaskType() != null) {
+          currCapacityUsedByTaskType.merge(announcement.getTaskType(), 1, Integer::sum);
+        }
 
         taskIds.add(taskId);
         availabilityGroups.add(taskResource.getAvailabilityGroup());
