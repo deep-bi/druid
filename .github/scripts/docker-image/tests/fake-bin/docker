@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+
+# Copyright 2026 Deep BI, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#--------------------------------------------------------------------
+
+# Fake docker for run-tests.sh. It knows the images the fake skopeo pushed, which
+# $FAKE_REGISTRY/<registry>/<repository>/images/<digest>.json describes, and keeps the pulled ones in
+# $FAKE_DOCKER. Commands:
+#   docker pull [--quiet] [--platform <platform>] <registry>/<repository>@<digest>
+#   docker image inspect --format '{{.Id}}' <reference>: the config digest, as the classic image store says
+#   docker image inspect --format '{{.Os}}/{{.Architecture}}' <reference>
+#   docker image rm <reference>
+#   docker version --format <format>: a linux/amd64 engine, or $FAKE_ENGINE
+#   docker container inspect --format <format> <name>: a running container
+
+set -euo pipefail
+
+state="${FAKE_DOCKER:?FAKE_DOCKER is not set}"
+mkdir -p "${state}"
+
+# pulled <reference>: the state file of a pulled reference.
+pulled() {
+  echo "${state}/$(printf '%s' "$1" | sha256sum | cut -d' ' -f1).json"
+}
+
+case "${1:-} ${2:-}" in
+  "pull "*)
+    shift
+    platform=""
+    while (( $# > 1 )); do
+      case "$1" in
+        --quiet) ;;
+        --platform) platform=$2; shift ;;
+        *) echo "fake docker: unsupported pull option $1" >&2; exit 2 ;;
+      esac
+      shift
+    done
+    reference="${1:-}"
+    if [[ "${reference}" != *@sha256:* ]]; then
+      echo "fake docker: expected a pull by digest, got ${reference}" >&2
+      exit 2
+    fi
+    image="${FAKE_REGISTRY:?FAKE_REGISTRY is not set}/${reference%@*}/images/${reference##*@}.json"
+    if [[ ! -f "${image}" ]]; then
+      echo "Error response from daemon: manifest for ${reference} not found" >&2
+      exit 1
+    fi
+    if [[ -n "${platform}" && "$(jq -r '.platform' "${image}")" != "${platform}" ]]; then
+      echo "Error response from daemon: ${reference} is not a ${platform} image" >&2
+      exit 1
+    fi
+    cp "${image}" "$(pulled "${reference}")"
+    echo "${reference}"
+    ;;
+  "image inspect")
+    if [[ $# -ne 5 || "$3" != --format ]]; then
+      echo "fake docker: expected image inspect --format <format> <reference>, got $*" >&2
+      exit 2
+    fi
+    if [[ ! -f "$(pulled "$5")" ]]; then
+      echo "Error response from daemon: No such image: $5" >&2
+      exit 1
+    fi
+    case "$4" in
+      '{{.Id}}') jq -r '.config' "$(pulled "$5")" ;;
+      '{{.Os}}/{{.Architecture}}') jq -r '.platform' "$(pulled "$5")" ;;
+      *) echo "fake docker: unsupported format $4" >&2; exit 2 ;;
+    esac
+    ;;
+  "image rm")
+    rm "$(pulled "$3")"
+    ;;
+  "version --format")
+    echo "${FAKE_ENGINE:-linux/amd64}"
+    ;;
+  "container inspect")
+    echo true
+    ;;
+  *)
+    echo "fake docker: unsupported command: $*" >&2
+    exit 2
+    ;;
+esac

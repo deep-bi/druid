@@ -16,9 +16,12 @@
 #--------------------------------------------------------------------
 
 # Builds distribution/docker/Dockerfile of the release commit with BUILD_FROM_SOURCE=false, so nothing is
-# compiled and the image carries the jars of the release assets. The build writes a single OCI archive,
-# which is what gets published. For the smoke test, the archive goes to the run's throwaway local registry
-# and the engine pulls it back by digest, so the tested image is the published image, byte for byte.
+# compiled and the image carries the jars of the release assets. One build writes an image index with an
+# image for each of IMAGE_PLATFORMS to a single OCI archive, which is what gets published. The image for
+# the other architecture builds and runs under QEMU on this runner. For the smoke test, the archive goes to
+# the run's throwaway local registry and the engine pulls each platform back by digest, so the tested
+# image is the published image, byte for byte. Only the runner's own platform stays pulled, for the smoke
+# test here; load-candidate.sh loads the other one on a runner of that architecture.
 #
 # Environment:
 #   SRC_DIR            checkout of the release commit, prepared by prepare-context.sh
@@ -26,8 +29,8 @@
 #   GITHUB_REPOSITORY  owner/repo, for the image labels
 #   IMAGE_REPOSITORY   Docker Hub repository (default deepbi/druid)
 #
-# Writes build.json and image.oci.tar to WORK_DIR and sets the step outputs manifest_digest and
-# candidate_image.
+# Writes build.json and image.oci.tar to WORK_DIR and sets the step output digest, the digest of the image
+# index.
 
 set -euo pipefail
 
@@ -69,7 +72,7 @@ fi
 docker buildx build \
   --builder "${builder}" \
   --file "${dockerfile}" \
-  --platform linux/amd64 \
+  --platform "$(IFS=,; echo "${IMAGE_PLATFORMS[*]}")" \
   --build-arg BUILD_FROM_SOURCE=false \
   --label "org.opencontainers.image.source=https://github.com/${REPO}" \
   --label "org.opencontainers.image.revision=${commit}" \
@@ -84,65 +87,59 @@ docker buildx build \
 docker buildx rm "${builder}" > /dev/null
 
 # The digests come from the archive itself, since that is exactly what gets pushed.
-oci_file() {
-  tar -xOf "${archive}" "$1" 2> /dev/null || tar -xOf "${archive}" "./$1"
-}
-index="$(oci_file index.json)"
-if [[ "$(jq '.manifests | length' <<< "${index}")" != 1 ]]; then
-  fail "Expected exactly one image in ${archive}"
-fi
-manifest_digest="$(jq -r '.manifests[0].digest' <<< "${index}")"
-manifest="$(oci_file "blobs/sha256/${manifest_digest#sha256:}")"
-media_type="$(jq -r '.mediaType' <<< "${manifest}")"
-if [[ "${media_type}" != application/vnd.oci.image.manifest.v1+json ]]; then
-  fail "Expected a single-platform OCI manifest in ${archive}, found ${media_type}"
-fi
-config_digest="$(jq -r '.config.digest' <<< "${manifest}")"
-compressed_size="$(jq '[.layers[].size] | add' <<< "${manifest}")"
+images="$(oci_archive_images "${archive}")"
+index_digest="$(jq -r '.index_digest' <<< "${images}")"
 
 # Push the archive to the local registry the same way the publish job pushes it to Docker Hub, then pull
-# it back by digest for the smoke test.
+# each platform back by digest.
 start_local_registry
-skopeo copy --retry-times 3 --preserve-digests --dest-tls-verify=false \
+skopeo copy --retry-times 3 --multi-arch all --preserve-digests --dest-tls-verify=false \
   "oci-archive:${archive}" "docker://${LOCAL_REGISTRY}/${candidate_repository}:${version}"
 pushed="$(registry_digest "${LOCAL_REGISTRY}" "${candidate_repository}" "${version}")"
-if [[ "${pushed}" != "${manifest_digest}" ]]; then
-  fail "The local registry reports ${pushed:-nothing} for the candidate, but the archive holds ${manifest_digest}"
-fi
-candidate="${LOCAL_REGISTRY}/${candidate_repository}@${manifest_digest}"
-docker pull --quiet "${candidate}" > /dev/null
-# The classic image store reports the config digest as the image ID, the containerd store the manifest
-# digest.
-pulled_id="$(docker image inspect --format '{{.Id}}' "${candidate}")"
-if [[ "${pulled_id}" != "${config_digest}" && "${pulled_id}" != "${manifest_digest}" ]]; then
-  fail "The pulled candidate ${pulled_id} is not the archived image (config ${config_digest})"
+if [[ "${pushed}" != "${index_digest}" ]]; then
+  fail "The local registry reports ${pushed:-nothing} for the candidate, but the archive holds ${index_digest}"
 fi
 
 runtime_image="$(jq -r '.[-1].image' <<< "${bases}")"
 runtime_digest="$(jq -r '.[-1].digest' <<< "${bases}")"
-base_layers="$(docker buildx imagetools inspect "${runtime_image}@${runtime_digest}" --format '{{json .Image}}' \
-  | jq -c 'if has("rootfs") then .rootfs.diff_ids else .["linux/amd64"].rootfs.diff_ids end')"
-image_layers="$(docker image inspect --format '{{json .RootFS.Layers}}' "${candidate}")"
-if ! jq -e --argjson base "${base_layers}" '.[0:($base | length)] == $base' <<< "${image_layers}" > /dev/null; then
-  fail "The image is not built on ${runtime_image}@${runtime_digest}. The base image moved during the build; run again."
-fi
+runtime_configs="$(docker buildx imagetools inspect "${runtime_image}@${runtime_digest}" --format '{{json .Image}}')"
+engine="$(engine_platform)"
+platforms='[]'
+while IFS= read -r built; do
+  platform="$(jq -r '.platform' <<< "${built}")"
+  manifest_digest="$(jq -r '.manifest_digest' <<< "${built}")"
+  candidate="${LOCAL_REGISTRY}/${candidate_repository}@${manifest_digest}"
+  pull_image "${candidate}" "${platform}" "$(jq -r '.config_digest' <<< "${built}")"
 
-# bash comes from a GitHub download in the Dockerfile, not from a base image, so record its checksum.
-bash_sha256="$(docker run --rm --entrypoint sha256sum "${candidate}" /bin/bash | cut -d' ' -f1)"
+  base_layers="$(jq -c --arg platform "${platform}" \
+    'if has("rootfs") then .rootfs.diff_ids else .[$platform].rootfs.diff_ids end' <<< "${runtime_configs}")"
+  if [[ "${base_layers}" == null ]]; then
+    fail "${runtime_image}@${runtime_digest} has no ${platform} image"
+  fi
+  image_layers="$(docker image inspect --format '{{json .RootFS.Layers}}' "${candidate}")"
+  if ! jq -e --argjson base "${base_layers}" '.[0:($base | length)] == $base' <<< "${image_layers}" > /dev/null; then
+    fail "The ${platform} image is not built on ${runtime_image}@${runtime_digest}. The base image moved during the build; run again."
+  fi
 
-jq -n --arg candidate "${candidate}" --arg manifest_digest "${manifest_digest}" \
-  --arg config_digest "${config_digest}" --argjson compressed_size "${compressed_size}" \
-  --argjson base_images "${bases}" --arg bash_sha256 "${bash_sha256}" '{
-    candidate: $candidate,
-    platform: "linux/amd64",
-    manifest_digest: $manifest_digest,
-    config_digest: $config_digest,
-    compressed_size: $compressed_size,
-    base_images: $base_images,
-    runtime_base_verified: true,
-    bash_static_sha256: $bash_sha256
+  # bash comes from a GitHub download in the Dockerfile, not from a base image, so record its checksum.
+  bash_sha256="$(docker run --rm --platform "${platform}" --entrypoint sha256sum "${candidate}" /bin/bash \
+    | cut -d' ' -f1)" || fail "Cannot run the ${platform} image on this ${engine} engine. Another architecture needs QEMU."
+
+  platforms="$(jq -c --argjson built "${built}" --arg candidate "${candidate}" --arg bash_sha256 "${bash_sha256}" \
+    '. + [$built + {candidate: $candidate, runtime_base_verified: true, bash_static_sha256: $bash_sha256}]' \
+    <<< "${platforms}")"
+  # This runner smoke-tests only the image of its own platform, so the other one goes to free the disk.
+  if [[ "${platform}" != "${engine}" ]]; then
+    docker image rm "${candidate}" > /dev/null
+  fi
+done < <(jq -c '.platforms[]' <<< "${images}")
+
+jq -n --arg index_digest "${index_digest}" --argjson platforms "${platforms}" --argjson base_images "${bases}" '{
+    index_digest: $index_digest,
+    platforms: $platforms,
+    base_images: $base_images
   }' > "${WORK_DIR}/build.json"
 
-set_output manifest_digest "${manifest_digest}"
-set_output candidate_image "${candidate}"
-log "Built ${IMAGE_REPOSITORY}:${version}: manifest ${manifest_digest}, config ${config_digest}, ${compressed_size} bytes compressed"
+set_output digest "${index_digest}"
+log "Built ${IMAGE_REPOSITORY}:${version}: index ${index_digest}, $(jq -r \
+  'map("\(.platform) \(.manifest_digest), \(.compressed_size) bytes compressed") | join("; ")' <<< "${platforms}")"
