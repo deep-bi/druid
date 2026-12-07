@@ -37,7 +37,7 @@ jobs:
           fi
 
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0   # tags and history for the change list
 
@@ -47,7 +47,7 @@ jobs:
         run: bash .github/scripts/check-no-release.sh
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -97,7 +97,7 @@ jobs:
         run: bash .github/scripts/check-no-release.sh "${{ steps.get-version.outputs.content }}"
 
       - name: Create Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           target_commitish: ${{ github.sha }}
           body_path: ${{ steps.notes.outputs.path }}

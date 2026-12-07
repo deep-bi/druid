@@ -75,7 +75,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve JDK and Maven projects
         id: resolve
@@ -122,7 +122,7 @@ jobs:
           echo "projects=$(IFS=,; echo "${excludes[*]:-}")" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK ${{ steps.resolve.outputs.jdk }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ steps.resolve.outputs.jdk }}
@@ -151,7 +151,7 @@ jobs:
 
       - name: Upload test reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports-jdk${{ steps.resolve.outputs.jdk }}-${{ matrix.name }}
           path: |
