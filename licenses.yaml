@@ -417,7 +417,7 @@ name: LMAX Disruptor
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.3.6
+version: 3.4.4
 libraries:
   - com.lmax: disruptor
 
@@ -1801,7 +1801,7 @@ name: Apache Log4j
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.18.0
+version: 2.25.5
 libraries:
   - org.apache.logging.log4j: log4j-1.2-api
   - org.apache.logging.log4j: log4j-api
@@ -1811,10 +1811,10 @@ libraries:
 notices:
   - log4j-1.2-api: |
       Apache Log4j 1.x Compatibility API
-      Copyright 1999-2015 Apache Software Foundation
+      Copyright 1999-2026 The Apache Software Foundation
   - log4j-api: |
       Apache Log4j API
-      Copyright 1999-2015 Apache Software Foundation
+      Copyright 1999-2026 The Apache Software Foundation
   - log4j-core: |
       Apache Log4j Core
       Copyright 1999-2012 Apache Software Foundation
@@ -1826,10 +1826,10 @@ notices:
       Copyright 2002-2012 Ramnivas Laddad, Juergen Hoeller, Chris Beams
   - log4j-jul: |
       Apache Log4j JUL Adapter
-      Copyright 1999-2015 Apache Software Foundation
+      Copyright 1999-2026 The Apache Software Foundation
   - log4j-slf4j-impl: |
-      Apache Log4j SLF4J Binding
-      Copyright 1999-2015 Apache Software Foundation
+      SLF4J 1 Binding for Log4j API
+      Copyright 1999-2026 The Apache Software Foundation
 
 ---
 
