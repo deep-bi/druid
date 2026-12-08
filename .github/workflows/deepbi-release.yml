@@ -1,0 +1,123 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: "Deepbi Release Workflow"
+
+on:
+  workflow_dispatch:
+    inputs:
+      create_draft_release:
+        description: Create a draft release after the distribution passes smoke tests
+        type: boolean
+        default: false
+
+jobs:
+  build-test-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    concurrency:
+      group: ${{ inputs.create_draft_release && 'deepbi-release-draft' || format('deepbi-release-build-{0}', github.ref) }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Validate release branch
+        if: inputs.create_draft_release
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/deep/* ]]; then
+            echo "::error::Create release drafts from a deep/ branch."
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Get version from pom.xml
+        id: get-version
+        run: |
+          version=$(python3 -c 'from xml.etree import ElementTree; print(ElementTree.parse("pom.xml").getroot().findtext("{*}version", "").strip())')
+          if [[ ! "$version" =~ ^29\.0\.1([.-][[:alnum:].-]+)?$ ]]; then
+            echo "::error::Expected a 29.0.1 version in pom.xml."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up binary packaging dependencies
+        run: |
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            dist_python="$RUNNER_TEMP/druid-dist-python"
+            python3 -m venv "$dist_python"
+            "$dist_python/bin/python" -m pip install PyYAML
+            echo "$dist_python/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Build Druid
+        run: mvn -B clean install -Pdist -DskipTests -Dcheckstyle.skip -Ddependency-check.skip=true
+
+      - name: Run binary integration tests
+        env:
+          VERSION: ${{ steps.get-version.outputs.version }}
+        run: bash .github/scripts/test_dist.sh
+
+      - name: Check that the version has no tag or release
+        if: inputs.create_draft_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.get-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$VERSION" == *-SNAPSHOT ]]; then
+            echo "::error::Set a release version in pom.xml before creating a draft."
+            exit 1
+          fi
+          tags=("v$VERSION" "$VERSION" "v${VERSION/-patch/-deepbi}")
+          for tag in "${tags[@]}"; do
+            matches=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
+            exists=$(jq -r --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$matches")
+            if [[ "$exists" == true ]]; then
+              echo "::error::Tag $tag already exists. Use a new version."
+              exit 1
+            fi
+          done
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          existing=$(jq -sr --args '$ARGS.positional as $tags | .[][] | select(.tag_name as $tag | $tags | index($tag)) | .tag_name' -- "${tags[@]}" <<< "$releases")
+          if [[ -n "$existing" ]]; then
+            echo "::error::A draft or published release already uses this version. Use a new version."
+            exit 1
+          fi
+
+      - name: Create draft release
+        if: inputs.create_draft_release
+        uses: softprops/action-gh-release@v3
+        with:
+          target_commitish: ${{ github.sha }}
+          tag_name: "v${{ steps.get-version.outputs.version }}"
+          name: "Release ${{ steps.get-version.outputs.version }}"
+          draft: true
+          prerelease: true
+          fail_on_unmatched_files: true
+          files: |
+            distribution/target/apache-druid-${{ steps.get-version.outputs.version }}-bin.tar.gz
+            distribution/target/apache-druid-${{ steps.get-version.outputs.version }}-bin.tar.gz.sha512
