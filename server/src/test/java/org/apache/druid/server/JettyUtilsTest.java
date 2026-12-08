@@ -36,4 +36,16 @@ public class JettyUtilsTest
         )
     );
   }
+
+  @Test
+  public void testConcatenateForRewriteEmptyPath()
+  {
+    Assert.assertNull(JettyUtils.concatenateForRewrite("http://example.com", "", null));
+  }
+
+  @Test
+  public void testConcatenateForRewriteRelativePath()
+  {
+    Assert.assertNull(JettyUtils.concatenateForRewrite("http://example.com", "status", null));
+  }
 }
