@@ -94,35 +94,72 @@ services:
       MYSQL_USER: druid
       MYSQL_PASSWORD: diurd
 
-  minio:
-    container_name: minio
+  rustfs:
+    container_name: rustfs
     labels:
       druid-int-test: "true"
-    command: server /data --console-address ":9001"
     networks:
       druid-it-net:
         ipv4_address: 172.172.172.5
-    image: minio/minio:RELEASE.2023-05-27T05-56-19Z
+    image: rustfs/rustfs:1.0.0
     ports:
       - '9000:9000'
       - '9001:9001'
     volumes:
-      - ${SHARED_DIR}/minio:/data
+      - ${SHARED_DIR}/rustfs:/data
     environment:
-      - MINIO_ROOT_USER=${AWS_ACCESS_KEY_ID}
-      - MINIO_ROOT_PASSWORD=${AWS_SECRET_ACCESS_KEY}
+      RUSTFS_ACCESS_KEY: ${AWS_ACCESS_KEY_ID}
+      RUSTFS_SECRET_KEY: ${AWS_SECRET_ACCESS_KEY}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 1m
 
-  create_minio_buckets:
-    image: minio/mc
+  create_s3_buckets:
+    image: public.ecr.aws/aws-cli/aws-cli:2.31.18
     networks:
       druid-it-net:
         ipv4_address: 172.172.172.6
-    entrypoint: >
-      /bin/sh -c "
-      /usr/bin/mc alias set s3 http://minio:9000 ${AWS_ACCESS_KEY_ID} ${AWS_SECRET_ACCESS_KEY};
-      /usr/bin/mc mb s3/${DRUID_CLOUD_BUCKET};
-      /usr/bin/mc anonymous set public s3/${DRUID_CLOUD_BUCKET};
-      "
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_DEFAULT_REGION: ${AWS_REGION}
+      AWS_PAGER: ""
+      DRUID_CLOUD_BUCKET: ${DRUID_CLOUD_BUCKET}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        bucket="$${DRUID_CLOUD_BUCKET:?DRUID_CLOUD_BUCKET is required}"
+        case "$$bucket" in
+          *[!a-z0-9.-]*) echo "Invalid S3 bucket name: $$bucket" >&2; exit 1 ;;
+        esac
+        endpoint=http://rustfs:9000
+        if ! aws --endpoint-url "$$endpoint" s3api head-bucket --bucket "$$bucket" >/dev/null 2>&1; then
+          aws --endpoint-url "$$endpoint" s3 mb "s3://$$bucket"
+        fi
+        cat > /tmp/test-bucket-policy.json <<EOF
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"AWS": "*"},
+              "Action": ["s3:GetBucketLocation", "s3:ListBucket", "s3:ListBucketMultipartUploads"],
+              "Resource": "arn:aws:s3:::$$bucket"
+            },
+            {
+              "Effect": "Allow",
+              "Principal": {"AWS": "*"},
+              "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListMultipartUploadParts", "s3:AbortMultipartUpload"],
+              "Resource": "arn:aws:s3:::$$bucket/*"
+            }
+          ]
+        }
+        EOF
+        aws --endpoint-url "$$endpoint" s3api put-bucket-policy --bucket "$$bucket" --policy file:///tmp/test-bucket-policy.json
 
   ## TODO: Not yet retested
 ### Optional supporting infra
