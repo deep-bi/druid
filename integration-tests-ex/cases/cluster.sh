@@ -133,7 +133,10 @@ function build_shared_dir {
   mkdir -p $SHARED_DIR/logs
   mkdir -p $SHARED_DIR/tasklogs
   mkdir -p $SHARED_DIR/db
+  # Keep the optional MySQL initialization bind mount on a file.
+  touch "$SHARED_DIR/db/init.sql"
   mkdir -p $SHARED_DIR/kafka
+  mkdir -p $SHARED_DIR/rustfs
   mkdir -p $SHARED_DIR/resources
   cp $BASE_MODULE_DIR/assets/log4j2.xml $SHARED_DIR/resources
   # Permissions in some build setups are screwed up. See above. The user
