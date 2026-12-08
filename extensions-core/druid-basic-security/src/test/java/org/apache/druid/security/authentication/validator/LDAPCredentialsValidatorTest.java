@@ -76,6 +76,21 @@ public class LDAPCredentialsValidatorTest
     Assert.assertEquals(expectedWildcardFalse, encodedWildcardFalse);
   }
 
+  @Test
+  public void testRejectsEmptyCredentialsBeforeCacheLookup()
+  {
+    LDAPCredentialsValidator.LruBlockCache cache = Mockito.mock(
+        LDAPCredentialsValidator.LruBlockCache.class,
+        invocation -> {
+          throw new AssertionError("Empty credentials must be rejected before cache lookup");
+        }
+    );
+    LDAPCredentialsValidator validator = new LDAPCredentialsValidator(LDAP_CONFIG, cache, null);
+
+    Assert.assertNull(validator.validateCredentials("ldap", "ldap", "", "password".toCharArray()));
+    Assert.assertNull(validator.validateCredentials("ldap", "ldap", "user", new char[0]));
+  }
+
   /**
    * This doesn't test password validation.
    */
