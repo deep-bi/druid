@@ -125,6 +125,10 @@ public class DruidParquetAvroReadSupport extends AvroReadSupport<GenericRecord>
         AvroDataSupplier.class
     );
     AvroDataSupplier supplier = ReflectionUtils.newInstance(suppClass, configuration);
-    return new AvroRecordMaterializer<>(parquetSchema, avroSchema, supplier.get());
+    String[] serializableClasses = configuration.getStrings(SERIALIZABLE_CLASSES);
+    ReflectClassValidator classValidator = serializableClasses == null
+                                           ? new ReflectClassValidator.PackageValidator()
+                                           : new ReflectClassValidator.ClassValidator(serializableClasses);
+    return new AvroRecordMaterializer<>(parquetSchema, avroSchema, supplier.get(), classValidator);
   }
 }
