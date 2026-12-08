@@ -33,8 +33,18 @@
   <modelVersion>4.0.0</modelVersion>
 
   <properties>
-    <parquet.version>1.13.1</parquet.version>
+    <parquet.version>1.15.2</parquet.version>
   </properties>
+  <dependencyManagement>
+    <dependencies>
+      <!-- parquet-hadoop depends on aircompressor 2.0.2, which is affected by CVE-2025-67721. -->
+      <dependency>
+        <groupId>io.airlift</groupId>
+        <artifactId>aircompressor</artifactId>
+        <version>2.0.3</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
   <dependencies>
     <dependency>
       <groupId>org.apache.druid</groupId>
@@ -201,7 +211,7 @@
         </dependency>
       </dependencies>
       <properties>
-        <parquet.version>1.13.0</parquet.version>
+        <parquet.version>1.15.2</parquet.version>
       </properties>
     </profile>
   </profiles>
