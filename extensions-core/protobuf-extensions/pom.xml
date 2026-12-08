@@ -35,7 +35,6 @@
   </parent>
 
   <properties>
-    <commons-io.version>2.11.0</commons-io.version>
     <okio.version>3.6.0</okio.version>
   </properties>
 
@@ -116,7 +115,6 @@
     <dependency>
       <groupId>commons-io</groupId>
       <artifactId>commons-io</artifactId>
-      <version>${commons-io.version}</version>
       <scope>provided</scope>
     </dependency>
     <dependency>
