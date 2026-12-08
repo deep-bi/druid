@@ -513,11 +513,8 @@ public class MSQTestBase extends BaseCalciteQueryTest
         .build();
 
     objectMapper = setupObjectMapper(injector);
-    objectMapper.registerModule(
-        new SimpleModule(StorageConnector.class.getSimpleName())
-            .registerSubtypes(
-                new NamedType(TestExportStorageConnectorProvider.class, TestExportStorageConnector.TYPE_NAME)
-            )
+    objectMapper.registerSubtypes(
+        new NamedType(TestExportStorageConnectorProvider.class, TestExportStorageConnector.TYPE_NAME)
     );
     objectMapper.registerModules(new StorageConnectorModule().getJacksonModules());
     objectMapper.registerModules(sqlModule.getJacksonModules());
