@@ -608,7 +608,9 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
       );
       final Stopwatch scaleActionStopwatch = Stopwatch.createStarted();
       gracefulShutdownInternal();
-      changeTaskCountInIOConfig(desiredActiveTaskCount);
+      if (!changeTaskCountInIOConfig(desiredActiveTaskCount)) {
+        return false;
+      }
       clearPartitionAssignmentsForScaling();
 
 
@@ -623,8 +625,24 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     }
   }
 
-  private void changeTaskCountInIOConfig(int desiredActiveTaskCount)
+  /**
+   * Serialize the replacement spec insert with autoscaler writes from this supervisor.
+   * A failed insert leaves the current supervisor free to scale.
+   */
+  public synchronized void persistSpecBeforeStop(
+      final MetadataSupervisorManager metadataSupervisorManager,
+      final SupervisorSpec nextSpec
+  )
   {
+    metadataSupervisorManager.insert(nextSpec.getId(), nextSpec);
+    stateManager.maybeSetState(SupervisorStateManager.BasicState.STOPPING);
+  }
+
+  private synchronized boolean changeTaskCountInIOConfig(final int desiredActiveTaskCount)
+  {
+    if (isStopping()) {
+      return false;
+    }
     ioConfig.setTaskCount(desiredActiveTaskCount);
     try {
       Optional<SupervisorManager> supervisorManager = taskMaster.getSupervisorManager();
@@ -638,6 +656,7 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
     catch (Exception e) {
       log.error(e, "Failed to sync taskCount to MetaStorage for supervisor[%s] for dataSource[%s].", supervisorId, dataSource);
     }
+    return true;
   }
 
   /**
@@ -1422,6 +1441,16 @@ public abstract class SeekableStreamSupervisor<PartitionIdType, SequenceOffsetTy
   )
   {
     return () -> addNotice(new DynamicAllocationTasksNotice(scaleAction, onSuccessfulScale, emitter));
+  }
+
+  @VisibleForTesting
+  void handleDynamicAllocationTasksNotice(
+      Callable<Integer> scaleAction,
+      Runnable onSuccessfulScale,
+      ServiceEmitter emitter
+  )
+  {
+    new DynamicAllocationTasksNotice(scaleAction, onSuccessfulScale, emitter).handle();
   }
 
   private Runnable buildRunTask()
