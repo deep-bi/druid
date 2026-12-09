@@ -38,6 +38,7 @@ import org.apache.druid.indexing.common.TaskLockType;
 import org.apache.druid.indexing.common.task.Tasks;
 import org.apache.druid.indexing.overlord.DataSourceMetadata;
 import org.apache.druid.indexing.overlord.ObjectMetadata;
+import org.apache.druid.indexing.overlord.supervisor.autoscaler.SupervisorTaskAutoScaler;
 import org.apache.druid.indexing.seekablestream.SeekableStreamStartSequenceNumbers;
 import org.apache.druid.indexing.seekablestream.TestSeekableStreamDataSourceMetadata;
 import org.apache.druid.indexing.seekablestream.supervisor.BoundedStreamConfig;
@@ -716,32 +717,133 @@ public class SupervisorManagerTest extends EasyMockSupport
   @Test
   public void testNoPersistOnFailedStart()
   {
-    exception.expect(RuntimeException.class);
+    final SupervisorSpec existingSpec = new VersionedTestSupervisorSpec("id1", supervisor1, 1);
+    final SupervisorSpec replacementSpec = new VersionedTestSupervisorSpec("id1", supervisor2, 2);
+    final RuntimeException startFailure = new RuntimeException("supervisor failed to start");
 
-    Capture<TestSupervisorSpec> capturedInsert = Capture.newInstance();
-
-    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(Collections.emptyMap());
-    metadataSupervisorManager.insert(EasyMock.eq("id1"), EasyMock.capture(capturedInsert));
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(Map.of());
+    EasyMock.expect(supervisor1.createAutoscaler(existingSpec)).andReturn(null);
     supervisor1.start();
-    EasyMock.expect(supervisor1.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+    metadataSupervisorManager.insert("id1", existingSpec);
     supervisor1.stop(true);
-    EasyMock.expect(supervisor2.createAutoscaler(EasyMock.anyObject())).andReturn(null).anyTimes();
+    EasyMock.expect(supervisor2.createAutoscaler(replacementSpec)).andReturn(null);
     supervisor2.start();
-    EasyMock.expectLastCall().andThrow(new RuntimeException("supervisor failed to start"));
+    EasyMock.expectLastCall().andThrow(startFailure);
     replayAll();
 
-    final SupervisorSpec testSpecOld = new TestSupervisorSpec("id1", supervisor1);
-    final SupervisorSpec testSpecNew = new TestSupervisorSpec("id1", supervisor2);
+    manager.start();
+    manager.createOrUpdateAndStartSupervisor(existingSpec, false);
+    final RuntimeException thrown = Assert.assertThrows(
+        RuntimeException.class,
+        () -> manager.createOrUpdateAndStartSupervisor(replacementSpec, false)
+    );
+    Assert.assertSame(startFailure, thrown.getCause());
+    verifyAll();
+  }
+
+  @Test
+  public void testFailedSpecInsertDoesNotLeaveSubmittedSupervisorRunningForNewSupervisor()
+  {
+    verifyFailedSpecInsertDoesNotLeaveSubmittedSupervisorRunning(false, false);
+  }
+
+  @Test
+  public void testFailedSpecInsertDoesNotLeaveSubmittedSupervisorRunningForExistingSupervisor()
+  {
+    verifyFailedSpecInsertDoesNotLeaveSubmittedSupervisorRunning(true, false);
+  }
+
+  @Test
+  public void testFailedSpecInsertDoesNotLeaveSubmittedSupervisorRunningForExistingSupervisorWithAutoscaler()
+  {
+    verifyFailedSpecInsertDoesNotLeaveSubmittedSupervisorRunning(true, true);
+  }
+
+  private void verifyFailedSpecInsertDoesNotLeaveSubmittedSupervisorRunning(
+      final boolean hasExistingSupervisor,
+      final boolean withAutoscaler
+  )
+  {
+    final IMocksControl control = createStrictControl();
+    final MetadataSupervisorManager metadata = control.createMock(MetadataSupervisorManager.class);
+    final Supervisor submittedSupervisor = control.createMock(Supervisor.class);
+    final SupervisorTaskAutoScaler autoscaler =
+        withAutoscaler ? control.createMock(SupervisorTaskAutoScaler.class) : null;
+    final SupervisorManager testManager = new SupervisorManager(MAPPER, metadata);
+    final SupervisorSpec existingSpec = new VersionedTestSupervisorSpec("id1", niceMock(Supervisor.class), 1);
+    final SupervisorSpec submittedSpec = new VersionedTestSupervisorSpec("id1", submittedSupervisor, 2);
+    final RuntimeException insertFailure = new RuntimeException("spec insert failed");
+
+    EasyMock.expect(metadata.getLatest()).andReturn(hasExistingSupervisor ? Map.of("id1", existingSpec) : Map.of());
+    EasyMock.expect(submittedSupervisor.createAutoscaler(submittedSpec)).andReturn(autoscaler);
+    submittedSupervisor.start();
+    if (autoscaler != null) {
+      autoscaler.start();
+    }
+    metadata.insert("id1", submittedSpec);
+    EasyMock.expectLastCall().andThrow(insertFailure);
+    if (autoscaler != null) {
+      autoscaler.stop();
+    }
+    submittedSupervisor.stop(false);
+    replayAll();
+
+    testManager.start();
+    Assert.assertEquals(hasExistingSupervisor, testManager.getSupervisorSpec("id1").isPresent());
+    final RuntimeException thrown = Assert.assertThrows(
+        RuntimeException.class,
+        () -> testManager.createOrUpdateAndStartSupervisor(submittedSpec, false)
+    );
+    Assert.assertSame(insertFailure, thrown);
+    Assert.assertNotSame(submittedSpec, testManager.getSupervisorSpec("id1").orNull());
+    verifyAll();
+  }
+
+  @Test
+  public void testCleanupFailuresAreSuppressedOnInsertFailure()
+  {
+    verifyCleanupFailuresAreSuppressedOnAutoscalerStartOrInsertFailure(false);
+  }
+
+  @Test
+  public void testCleanupFailuresAreSuppressedOnAutoscalerStartFailure()
+  {
+    verifyCleanupFailuresAreSuppressedOnAutoscalerStartOrInsertFailure(true);
+  }
+
+  private void verifyCleanupFailuresAreSuppressedOnAutoscalerStartOrInsertFailure(final boolean autoscalerStartFails)
+  {
+    final SupervisorSpec spec = new TestSupervisorSpec("id1", supervisor1);
+    final SupervisorTaskAutoScaler autoscaler = mock(SupervisorTaskAutoScaler.class);
+    final RuntimeException failure = new RuntimeException("original failure");
+    final RuntimeException autoscalerStopFailure = new RuntimeException("autoscaler stop failed");
+    final RuntimeException supervisorStopFailure = new RuntimeException("supervisor stop failed");
+
+    EasyMock.expect(metadataSupervisorManager.getLatest()).andReturn(Map.of());
+    EasyMock.expect(supervisor1.createAutoscaler(spec)).andReturn(autoscaler);
+    supervisor1.start();
+    autoscaler.start();
+    if (autoscalerStartFails) {
+      EasyMock.expectLastCall().andThrow(failure);
+    } else {
+      metadataSupervisorManager.insert("id1", spec);
+      EasyMock.expectLastCall().andThrow(failure);
+    }
+    autoscaler.stop();
+    EasyMock.expectLastCall().andThrow(autoscalerStopFailure);
+    supervisor1.stop(false);
+    EasyMock.expectLastCall().andThrow(supervisorStopFailure);
+    replayAll();
 
     manager.start();
-    try {
-      manager.createOrUpdateAndStartSupervisor(testSpecOld, false);
-      manager.createOrUpdateAndStartSupervisor(testSpecNew, false);
-    }
-    catch (Exception e) {
-      Assert.assertEquals(testSpecOld, capturedInsert.getValue());
-      throw e;
-    }
+    final RuntimeException thrown = Assert.assertThrows(
+        RuntimeException.class,
+        () -> manager.createOrUpdateAndStartSupervisor(spec, false)
+    );
+    Assert.assertSame(failure, autoscalerStartFails ? thrown.getCause() : thrown);
+    Assert.assertArrayEquals(new Throwable[]{autoscalerStopFailure, supervisorStopFailure}, thrown.getSuppressed());
+    Assert.assertFalse(manager.getSupervisorSpec("id1").isPresent());
+    verifyAll();
   }
 
   @Test
