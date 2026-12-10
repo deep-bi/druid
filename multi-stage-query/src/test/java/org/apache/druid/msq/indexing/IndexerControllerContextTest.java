@@ -53,21 +53,7 @@ public class IndexerControllerContextTest
         MultiStageQueryContext.CTX_ARRAY_INGEST_MODE, "array"
     );
 
-    final LegacyMSQSpec querySpec =
-        LegacyMSQSpec.builder()
-                     .query(
-                         Druids.newScanQueryBuilder()
-                               .dataSource(new TableDataSource("foo"))
-                               .intervals(new LegacySegmentSpec(Intervals.ETERNITY))
-                               .columns("dim1")
-                               .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
-                               .build()
-                     )
-                     .queryContext(QueryContext.of(queryContext))
-                     .columnMappings(ColumnMappings.identity(RowSignature.builder().add("dim1", ColumnType.STRING).build()))
-                     .destination(TaskReportMSQDestination.instance())
-                     .tuningConfig(MSQTuningConfig.defaultConfig())
-                     .build();
+    final LegacyMSQSpec querySpec = makeQuerySpec(queryContext);
 
     final ControllerQueryKernelConfig queryKernelConfig =
         ControllerQueryKernelConfig.builder()
@@ -91,5 +77,59 @@ public class IndexerControllerContextTest
     // Other query context keys reach workers through the work order, not the task context.
     Assertions.assertFalse(taskContext.containsKey(MultiStageQueryContext.CTX_FINALIZE_AGGREGATIONS));
     Assertions.assertFalse(taskContext.containsKey(MultiStageQueryContext.CTX_ARRAY_INGEST_MODE));
+  }
+
+  @Test
+  public void test_makeTaskContext_forwardsPodTemplateSelectionKey()
+  {
+    final LegacyMSQSpec querySpec = makeQuerySpec(Map.of());
+    final ControllerQueryKernelConfig queryKernelConfig =
+        ControllerQueryKernelConfig.builder()
+                                   .maxRetainedPartitionSketchBytes(1)
+                                   .destination(querySpec.getDestination())
+                                   .build();
+
+    final Map<String, Object> taskContext = IndexerControllerContext.makeTaskContext(
+        querySpec,
+        queryKernelConfig,
+        Map.of(Tasks.POD_TEMPLATE_SELECTION_KEY, "compaction")
+    );
+
+    Assertions.assertEquals("compaction", taskContext.get(Tasks.POD_TEMPLATE_SELECTION_KEY));
+  }
+
+  @Test
+  public void test_makeTaskContext_noPodTemplateSelectionKey()
+  {
+    // The key is read from the controller task context only, not from the query context.
+    final LegacyMSQSpec querySpec = makeQuerySpec(Map.of(Tasks.POD_TEMPLATE_SELECTION_KEY, "compaction"));
+    final ControllerQueryKernelConfig queryKernelConfig =
+        ControllerQueryKernelConfig.builder()
+                                   .maxRetainedPartitionSketchBytes(1)
+                                   .destination(querySpec.getDestination())
+                                   .build();
+
+    final Map<String, Object> taskContext =
+        IndexerControllerContext.makeTaskContext(querySpec, queryKernelConfig, Map.of());
+
+    Assertions.assertFalse(taskContext.containsKey(Tasks.POD_TEMPLATE_SELECTION_KEY));
+  }
+
+  private static LegacyMSQSpec makeQuerySpec(final Map<String, Object> queryContext)
+  {
+    return LegacyMSQSpec.builder()
+                        .query(
+                            Druids.newScanQueryBuilder()
+                                  .dataSource(new TableDataSource("foo"))
+                                  .intervals(new LegacySegmentSpec(Intervals.ETERNITY))
+                                  .columns("dim1")
+                                  .resultFormat(ScanQuery.ResultFormat.RESULT_FORMAT_COMPACTED_LIST)
+                                  .build()
+                        )
+                        .queryContext(QueryContext.of(queryContext))
+                        .columnMappings(ColumnMappings.identity(RowSignature.builder().add("dim1", ColumnType.STRING).build()))
+                        .destination(TaskReportMSQDestination.instance())
+                        .tuningConfig(MSQTuningConfig.defaultConfig())
+                        .build();
   }
 }
