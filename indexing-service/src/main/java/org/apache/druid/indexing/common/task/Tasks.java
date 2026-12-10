@@ -58,6 +58,7 @@ public class Tasks
   public static final String USE_SHARED_LOCK = "useSharedLock";
   public static final String TASK_LOCK_TYPE = "taskLockType";
   public static final String USE_CONCURRENT_LOCKS = "useConcurrentLocks";
+  public static final String POD_TEMPLATE_SELECTION_KEY = "podTemplateSelectionKey";
 
   /**
    * Context flag to denote if segments published to metadata by a task should
