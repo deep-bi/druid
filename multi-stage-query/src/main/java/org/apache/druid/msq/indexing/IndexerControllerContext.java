@@ -443,6 +443,14 @@ public class IndexerControllerContext implements ControllerContext
       taskContext.put(DruidMetrics.TAGS, tags);
     }
 
+    // Propagate the controller's Kubernetes pod template so that workers run on the same one.
+    if (controllerTaskContext.get(Tasks.POD_TEMPLATE_SELECTION_KEY) != null) {
+      taskContext.put(
+          Tasks.POD_TEMPLATE_SELECTION_KEY,
+          controllerTaskContext.get(Tasks.POD_TEMPLATE_SELECTION_KEY)
+      );
+    }
+
     return ImmutableMap.copyOf(taskContext);
   }
 }
