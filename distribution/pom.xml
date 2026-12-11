@@ -30,7 +30,7 @@
     <parent>
         <artifactId>druid</artifactId>
         <groupId>org.apache.druid</groupId>
-        <version>37.0.0-deepbi7</version>
+        <version>37.0.0-deepbi8</version>
     </parent>
 
     <dependencies>
