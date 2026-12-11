@@ -202,9 +202,31 @@ done
 passed "Version" "every service reports ${version}"
 passed "Contrib extensions" "every service loaded $(tr ' ' '\n' <<< "${!EXTRA_MODULES[*]}" | LC_ALL=C sort | tr '\n' ' ')"
 
-task="$(curl -fsS -X POST -H 'Content-Type: application/json' -d @"${WORK_DIR}/wikipedia-index.json" \
-  http://localhost:8081/druid/indexer/v1/task | jq -r '.task')"
-if [[ -z "${task}" || "${task}" == null ]]; then
+# /status/health is true before the overlord in the coordinator is leader, and until it is, the task API answers
+# 503 without creating the task. If the first election fails, for example because the overlord wins it before
+# the segment metadata cache has started, Druid runs for leader again after a random wait of 1-5 seconds.
+submitted="${WORK_DIR}/ingestion-task.json"
+deadline=$((SECONDS + 180))
+while true; do
+  rm -f "${submitted}"
+  code="$(curl -sS -o "${submitted}" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+    -d @"${WORK_DIR}/wikipedia-index.json" http://localhost:8081/druid/indexer/v1/task)" || code=000
+  if [[ "${code}" != 503 ]]; then
+    break
+  fi
+  if (( SECONDS > deadline )); then
+    failed "Ingestion" "the overlord answered 503 (no leader) to the task for 3 minutes"
+  fi
+  sleep 5
+done
+if [[ "${code}" == 000 ]]; then
+  failed "Ingestion" "the overlord did not answer the task submission"
+elif [[ "${code}" != 200 ]]; then
+  body="$(head -c 300 "${submitted}" 2> /dev/null | tr -s '[:space:]' ' ')" || body=""
+  failed "Ingestion" "the overlord answered HTTP ${code} to the task: ${body}"
+fi
+task="$(jq -r '.task // empty' "${submitted}")" || task=""
+if [[ -z "${task}" ]]; then
   failed "Ingestion" "the overlord returned no task ID"
 fi
 poll_task "${task}" '.status.status' "Ingestion"
