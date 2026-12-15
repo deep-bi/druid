@@ -57,11 +57,16 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class HeapMemorySegmentMetadataCacheTest
 {
@@ -718,6 +723,125 @@ public class HeapMemorySegmentMetadataCacheTest
     syncCache();
     serviceEmitter.verifyValue(Metric.DELETED_SEGMENTS, 1L);
     serviceEmitter.verifyValue(Metric.DELETED_DATASOURCES, 1L);
+  }
+
+  /**
+   * The sync finds an empty datasource cache and enters
+   * {@code ConcurrentHashMap.compute()} to remove it, while a write transaction
+   * on the same datasource holds the cache write lock and starts a nested read
+   * transaction, which needs the same map entry. Before apache/druid#19240,
+   * the sync then waited for the cache read lock inside {@code compute()} and
+   * the two threads deadlocked. The latches in the test cache hold each thread
+   * at the step where the lock cycle forms.
+   */
+  @Test(timeout = 60_000)
+  public void testSync_doesNotDeadlock_whenWriteTransactionReadsCacheDuringCleanup() throws Exception
+  {
+    setupAndSyncCache();
+    final HeapMemorySegmentMetadataCache target = cache;
+
+    final CountDownLatch syncFoundEmptyCache = new CountDownLatch(1);
+    final CountDownLatch writerHoldsWriteLock = new CountDownLatch(1);
+    final CountDownLatch syncIsInsideCompute = new CountDownLatch(1);
+    final AtomicBoolean firstEmptyCheckDone = new AtomicBoolean(false);
+
+    final Thread syncThread = new Thread(this::syncCache, "test-sync");
+    final HeapMemoryDatasourceSegmentCache wikiCache = new HeapMemoryDatasourceSegmentCache(TestDataSource.WIKI)
+    {
+      @Override
+      boolean isEmpty()
+      {
+        if (Thread.currentThread() != syncThread) {
+          return super.isEmpty();
+        }
+        if (firstEmptyCheckDone.compareAndSet(false, true)) {
+          // Empty check before compute(): let the writer take the write lock
+          final boolean isEmpty = super.isEmpty();
+          syncFoundEmptyCache.countDown();
+          awaitLatch(writerHoldsWriteLock);
+          return isEmpty;
+        } else {
+          // Inside compute(), only reached when isEmpty() is checked first
+          syncIsInsideCompute.countDown();
+          return super.isEmpty();
+        }
+      }
+
+      @Override
+      boolean isBeingUsedByTransaction()
+      {
+        if (Thread.currentThread() == syncThread) {
+          // Inside compute()
+          syncIsInsideCompute.countDown();
+        }
+        return super.isBeingUsedByTransaction();
+      }
+    };
+
+    final Field cacheMapField = HeapMemorySegmentMetadataCache.class.getDeclaredField("datasourceToSegmentCache");
+    cacheMapField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    final Map<String, HeapMemoryDatasourceSegmentCache> datasourceToCache
+        = (Map<String, HeapMemoryDatasourceSegmentCache>) cacheMapField.get(target);
+    datasourceToCache.put(TestDataSource.WIKI, wikiCache);
+
+    final AtomicReference<Throwable> writerError = new AtomicReference<>();
+    final Thread writerThread = new Thread(
+        () -> {
+          try {
+            awaitLatch(syncFoundEmptyCache);
+            target.writeCacheForDataSource(
+                TestDataSource.WIKI,
+                writeCache -> {
+                  writerHoldsWriteLock.countDown();
+                  awaitLatch(syncIsInsideCompute);
+                  return target.readCacheForDataSource(TestDataSource.WIKI, readCache -> 0);
+                }
+            );
+          }
+          catch (Throwable t) {
+            writerError.set(t);
+          }
+        },
+        "test-writer"
+    );
+
+    syncThread.setDaemon(true);
+    writerThread.setDaemon(true);
+    syncThread.start();
+    writerThread.start();
+    syncThread.join(10_000);
+    writerThread.join(10_000);
+
+    if (syncThread.isAlive() || writerThread.isAlive()) {
+      // The threads hold the cache locks, so stopping the cache in tearDown() would block too
+      cache = null;
+      Assert.fail("Sync and write transaction did not finish, they are probably deadlocked");
+    }
+    Assert.assertNull(writerError.get());
+
+    // The sync finished and kept the cache, which the transaction was still using
+    serviceEmitter.verifyEmitted(Metric.SYNC_DURATION_MILLIS, 1);
+    serviceEmitter.verifyNotEmitted(Metric.DELETED_DATASOURCES);
+    Assert.assertSame(wikiCache, datasourceToCache.get(TestDataSource.WIKI));
+
+    // The transaction has finished, so the next sync removes the empty cache
+    syncCache();
+    serviceEmitter.verifyValue(Metric.DELETED_DATASOURCES, 1L);
+    Assert.assertFalse(datasourceToCache.containsKey(TestDataSource.WIKI));
+  }
+
+  private static void awaitLatch(CountDownLatch latch)
+  {
+    try {
+      if (!latch.await(10, TimeUnit.SECONDS)) {
+        throw new ISE("Timed out waiting for latch");
+      }
+    }
+    catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new RuntimeException(e);
+    }
   }
 
   @Test
