@@ -4719,19 +4719,25 @@ notice: |
 
 ---
 
-name: org.apache.ranger ranger-plugins-audit
+name: org.apache.ranger ranger-audit
 license_category: binary
-version: 2.4.0
+version: 2.9.0
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
-  - org.apache.ranger: ranger-plugins-audit
+  - org.apache.ranger: ranger-audit-core
+  - org.apache.ranger: ranger-audit-dest-cloudwatch
+  - org.apache.ranger: ranger-audit-dest-es
+  - org.apache.ranger: ranger-audit-dest-hdfs
+  - org.apache.ranger: ranger-audit-dest-kafka
+  - org.apache.ranger: ranger-audit-dest-log4j
+  - org.apache.ranger: ranger-audit-dest-solr
 
 ---
 
 name: org.apache.ranger ranger-plugins-common
 license_category: binary
-version: 2.4.0
+version: 2.9.0
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
@@ -4749,19 +4755,9 @@ libraries:
 
 ---
 
-name: com.kstruct gethostname4j
-license_category: binary
-version: 1.0.0
-module: druid-ranger-security
-license_name: MIT License
-libraries:
-  - com.kstruct: gethostname4j
-
----
-
 name: com.amazonaws aws-java-sdk-logs
 license_category: binary
-version: 1.12.638
+version: 1.12.784
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
@@ -4771,7 +4767,7 @@ libraries:
 
 name: com.amazonaws jmespath-java
 license_category: binary
-version: 1.12.638
+version: 1.12.784
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
@@ -4799,26 +4795,6 @@ libraries:
 
 ---
 
-name: com.sun.jersey jersey-bundle
-license_category: binary
-version: 1.19.3
-module: druid-ranger-security
-license_name: CDDL 1.1
-libraries:
-  - com.sun.jersey: jersey-bundle
-
----
-
-name: net.java.dev.jna jna-platform
-license_category: binary
-version: 5.13.0
-module: druid-ranger-security
-license_name: Apache License version 2.0
-libraries:
-  - net.java.dev.jna: jna-platform
-
----
-
 name: JOpt Simple
 license_category: binary
 version: 5.0.2
@@ -4832,7 +4808,7 @@ copyright: Paul R. Holser, Jr.
 
 name: org.apache.httpcomponents httpmime
 license_category: binary
-version: 4.5.6
+version: 4.5.13
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
@@ -4842,7 +4818,7 @@ libraries:
 
 name: org.apache.httpcomponents httpasyncclient
 license_category: binary
-version: 4.1.3
+version: 4.1.4
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
@@ -4862,7 +4838,7 @@ libraries:
 
 name: Apache Lucene
 license_category: binary
-version: 8.4.0
+version: 8.11.3
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
@@ -4877,16 +4853,25 @@ libraries:
   - org.apache.lucene: lucene-queries
   - org.apache.lucene: lucene-queryparser
   - org.apache.lucene: lucene-sandbox
-  - org.apache.lucene: lucene-spatial
   - org.apache.lucene: lucene-spatial-extras
   - org.apache.lucene: lucene-spatial3d
   - org.apache.lucene: lucene-suggest
 
 ---
 
+name: Apache Lucene Spatial
+license_category: binary
+version: 8.4.0
+module: druid-ranger-security
+license_name: Apache License version 2.0
+libraries:
+  - org.apache.lucene: lucene-spatial
+
+---
+
 name: org.apache.httpcomponents httpcore-nio
 license_category: binary
-version: 4.4.6
+version: 4.4.14
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
@@ -4896,27 +4881,50 @@ libraries:
 
 name: Apache Kafka
 license_category: binary
-version: 2.8.1
+version: 3.9.1
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
   - org.apache.kafka: kafka-clients
 notices:
-  - kafka-clients: 'Apache Kafka Copyright 2019 The Apache Software Foundation.
+  - kafka-clients: |
+      Apache Kafka
+      Copyright 2024 The Apache Software Foundation.
 
-This distribution has a binary dependency on jersey, which is available under
-the CDDL License. The source code of jersey can be found at https://github.com/jersey/jersey/.'
+      This product includes software developed at
+      The Apache Software Foundation (https://www.apache.org/).
+
+      This distribution has a binary dependency on jersey, which is available under the CDDL
+      License. The source code of jersey can be found at https://github.com/jersey/jersey/.
+
+      This distribution has a binary test dependency on jqwik, which is available under
+      the Eclipse Public License 2.0. The source code can be found at
+      https://github.com/jlink/jqwik.
+
+      The streams-scala (streams/streams-scala) module was donated by Lightbend and the original code was copyrighted by them:
+        Copyright (C) 2018 Lightbend Inc. <https://www.lightbend.com>
+        Copyright (C) 2017-2018 Alexis Seigneurin.
+
+      This project contains the following code copied from Apache Hadoop:
+        clients/src/main/java/org/apache/kafka/common/utils/PureJavaCrc32C.java
+        Some portions of this file Copyright (c) 2004-2006 Intel Corporation and licensed under the BSD license.
+
+      This project contains the following code copied from Apache Hive:
+        streams/src/main/java/org/apache/kafka/streams/state/internals/Murmur3.java
 
 ---
 
 name: org.apache.ranger ranger-plugins
 license_category: binary
-version: 2.4.0
+version: 2.9.0
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
   - org.apache.ranger: ranger-plugins-cred
   - org.apache.ranger: ranger-plugin-classloader
+  - org.apache.ranger: ranger-authz-api
+  - org.apache.ranger: ranger-common-utils
+  - org.apache.ranger: ugsync-util
 
 ---
 
@@ -4927,6 +4935,36 @@ module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
   - com.fasterxml.woodstox: woodstox-core
+
+---
+
+name: com.nimbusds nimbus-jose-jwt
+license_category: binary
+version: 10.0.2
+module: druid-ranger-security
+license_name: Apache License version 2.0
+libraries:
+  - com.nimbusds: nimbus-jose-jwt
+
+---
+
+name: net.minidev accessors-smart
+license_category: binary
+version: 2.5.2
+module: druid-ranger-security
+license_name: Apache License version 2.0
+libraries:
+  - net.minidev: accessors-smart
+
+---
+
+name: com.sun.jersey jersey-client
+license_category: binary
+version: 1.19.4
+module: druid-ranger-security
+license_name: CDDL 1.1
+libraries:
+  - com.sun.jersey: jersey-client
 
 ---
 
@@ -4960,19 +4998,9 @@ libraries:
 
 ---
 
-name: org.apache.orc orc-core
-license_category: binary
-version: 1.5.8
-module: druid-ranger-security
-license_name: Apache License version 2.0
-libraries:
-  - org.apache.orc: orc-core
-
----
-
 name: org.apache.solr solr-solrj
 license_category: binary
-version: 8.11.2
+version: 8.11.4
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:
@@ -4982,7 +5010,7 @@ libraries:
 
 name: snappy-java
 license_category: binary
-version: 1.1.10.4
+version: 1.1.10.7
 module: druid-ranger-security
 license_name: Apache License version 2.0
 libraries:

@@ -41,6 +41,49 @@
                 <artifactId>woodstox-core</artifactId>
                 <version>6.4.0</version>
             </dependency>
+            <!-- Transitive dependency of all ranger-audit-dest-* artifacts -->
+            <dependency>
+                <groupId>org.apache.ranger</groupId>
+                <artifactId>ranger-audit-core</artifactId>
+                <version>${apache.ranger.version}</version>
+                <exclusions>
+                    <!-- Only needed to write ORC audit files, which requires ranger-audit-orc-util -->
+                    <exclusion>
+                        <groupId>io.airlift</groupId>
+                        <artifactId>aircompressor</artifactId>
+                    </exclusion>
+                </exclusions>
+            </dependency>
+            <!-- Transitive dependency of ranger-audit-core -->
+            <dependency>
+                <groupId>org.apache.ranger</groupId>
+                <artifactId>ranger-plugins-cred</artifactId>
+                <version>${apache.ranger.version}</version>
+                <exclusions>
+                    <exclusion>
+                        <groupId>org.apache.hadoop</groupId>
+                        <artifactId>*</artifactId>
+                    </exclusion>
+                </exclusions>
+            </dependency>
+            <!-- Transitive dependency of ranger-audit-dest-solr, 8.11.3 is flagged for CVE-2024-45216 and CVE-2024-45217 -->
+            <dependency>
+                <groupId>org.apache.solr</groupId>
+                <artifactId>solr-solrj</artifactId>
+                <version>8.11.4</version>
+            </dependency>
+            <!-- Transitive dependency of ranger-audit-dest-cloudwatch -->
+            <dependency>
+                <groupId>com.amazonaws</groupId>
+                <artifactId>aws-java-sdk-logs</artifactId>
+                <version>${aws.sdk.version}</version>
+            </dependency>
+            <!-- Transitive dependency of ranger-plugins-common, 10.0.1 is affected by CVE-2025-53864 -->
+            <dependency>
+                <groupId>com.nimbusds</groupId>
+                <artifactId>nimbus-jose-jwt</artifactId>
+                <version>10.0.2</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -139,45 +182,108 @@
             <version>${apache.ranger.version}</version>
             <scope>compile</scope>
             <exclusions>
+                <!-- provided by the hadoop3 profile -->
                 <exclusion>
                     <groupId>org.apache.hadoop</groupId>
-                    <artifactId>hadoop-common</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>org.elasticsearch</groupId>
                     <artifactId>*</artifactId>
                 </exclusion>
                 <exclusion>
-                    <groupId>org.elasticsearch.client</groupId>
+                    <groupId>com.sun.xml.bind</groupId>
                     <artifactId>*</artifactId>
                 </exclusion>
                 <exclusion>
-                    <groupId>org.elasticsearch.plugin</groupId>
+                    <groupId>javax.xml.bind</groupId>
+                    <artifactId>jaxb-api</artifactId>
+                </exclusion>
+                <!-- Provided by Druid. With druid.extensions.useExtensionClassloaderFirst=true, a second copy of the JAX-RS
+                     classes breaks the policy download, and a second copy of slf4j-api drops the Ranger logs and the
+                     Log4j audit records -->
+                <exclusion>
+                    <groupId>com.sun.jersey</groupId>
+                    <artifactId>jersey-core</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>javax.ws.rs</groupId>
+                    <artifactId>jsr311-api</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- ranger-plugins-audit was split into one artifact per audit destination in Ranger 2.7.0. The classes are loaded
+             by name when a destination is enabled in ranger-druid-audit.xml, a missing one fails the authorizer creation -->
+        <dependency>
+            <groupId>org.apache.ranger</groupId>
+            <artifactId>ranger-audit-dest-hdfs</artifactId>
+            <version>${apache.ranger.version}</version>
+            <scope>compile</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.apache.hadoop</groupId>
                     <artifactId>*</artifactId>
                 </exclusion>
-                <!-- excluding to address CVE-2019-10202, CVE-2019-10172 in jackson-jaxrs 1.9.x
-                     jackson-jaxrs is used by ranger-plugins accessing
-                RangerRESTClient class. This should not be needed in an authorizer -->
                 <exclusion>
-                    <groupId>org.codehaus.jackson</groupId>
-                    <artifactId>jackson-jaxrs</artifactId>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
                 </exclusion>
             </exclusions>
         </dependency>
         <dependency>
             <groupId>org.apache.ranger</groupId>
-            <artifactId>ranger-plugins-audit</artifactId>
+            <artifactId>ranger-audit-dest-solr</artifactId>
             <version>${apache.ranger.version}</version>
+            <scope>compile</scope>
             <exclusions>
                 <exclusion>
-                    <groupId>org.apache.hadoop</groupId>
-                    <artifactId>hadoop-common</artifactId>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
                 </exclusion>
-                <!-- removing the complete bundle sdk to be replaced with only logs-sdk  -->
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.ranger</groupId>
+            <artifactId>ranger-audit-dest-kafka</artifactId>
+            <version>${apache.ranger.version}</version>
+            <scope>compile</scope>
+            <exclusions>
                 <exclusion>
-                    <groupId>com.amazonaws</groupId>
-                    <artifactId>aws-java-sdk-bundle</artifactId>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
                 </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.ranger</groupId>
+            <artifactId>ranger-audit-dest-log4j</artifactId>
+            <version>${apache.ranger.version}</version>
+            <scope>compile</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.ranger</groupId>
+            <artifactId>ranger-audit-dest-cloudwatch</artifactId>
+            <version>${apache.ranger.version}</version>
+            <scope>compile</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.ranger</groupId>
+            <artifactId>ranger-audit-dest-es</artifactId>
+            <version>${apache.ranger.version}</version>
+            <scope>compile</scope>
+            <exclusions>
                 <exclusion>
                     <groupId>org.elasticsearch</groupId>
                     <artifactId>*</artifactId>
@@ -190,16 +296,11 @@
                     <groupId>org.elasticsearch.plugin</groupId>
                     <artifactId>*</artifactId>
                 </exclusion>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
+                </exclusion>
             </exclusions>
-            <scope>compile</scope>
-        </dependency>
-        <!-- This is a transitive dependency of ranger-plugins-audit
-             added here to replace bloated bundle sdk, remove this if /when
-             apache ranger replaces bundle-skd with logs-sdk  -->
-        <dependency>
-            <groupId>com.amazonaws</groupId>
-            <artifactId>aws-java-sdk-logs</artifactId>
-            <version>${aws.sdk.version}</version>
         </dependency>
         <dependency>
             <groupId>com.google.code.gson</groupId>
@@ -238,6 +339,12 @@
                     <artifactId>hadoop-client-runtime</artifactId>
                     <version>${hadoop.compile.version}</version>
                     <scope>runtime</scope>
+                    <exclusions>
+                        <exclusion>
+                            <groupId>org.slf4j</groupId>
+                            <artifactId>slf4j-api</artifactId>
+                        </exclusion>
+                    </exclusions>
                 </dependency>
             </dependencies>
         </profile>
@@ -258,13 +365,14 @@
                 <artifactId>maven-dependency-plugin</artifactId>
                 <configuration>
                     <usedDependencies>
-                        <!-- These are needed for scope: compile -->
-                        <dependency>org.apache.ranger:ranger-plugins-audit</dependency>
+                        <!-- These are needed for scope: compile, Ranger loads the audit destinations by class name -->
+                        <dependency>org.apache.ranger:ranger-audit-dest-hdfs</dependency>
+                        <dependency>org.apache.ranger:ranger-audit-dest-solr</dependency>
+                        <dependency>org.apache.ranger:ranger-audit-dest-kafka</dependency>
+                        <dependency>org.apache.ranger:ranger-audit-dest-log4j</dependency>
+                        <dependency>org.apache.ranger:ranger-audit-dest-cloudwatch</dependency>
+                        <dependency>org.apache.ranger:ranger-audit-dest-es</dependency>
                     </usedDependencies>
-                    <!-- this is due to replacement of aws-bundle-sdk with aws-logs-sdk  -->
-                    <ignoredDependencies>
-                        <ignoredDependency>com.amazonaws:aws-java-sdk-logs</ignoredDependency>
-                    </ignoredDependencies>
                 </configuration>
             </plugin>
         </plugins>
