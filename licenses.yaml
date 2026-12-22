@@ -240,10 +240,11 @@ name: AWS SDK for Java 2
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.40.0
+version: 2.58.0
 libraries:
   - software.amazon.awssdk: annotations
   - software.amazon.awssdk: apache-client
+  - software.amazon.awssdk: apache5-client
   - software.amazon.awssdk: arns
   - software.amazon.awssdk: auth
   - software.amazon.awssdk: aws-core
@@ -255,6 +256,7 @@ libraries:
   - software.amazon.awssdk: crt-core
   - software.amazon.awssdk: ec2
   - software.amazon.awssdk: endpoints-spi
+  - software.amazon.awssdk: eventstream
   - software.amazon.awssdk: http-auth
   - software.amazon.awssdk: http-auth-aws
   - software.amazon.awssdk: http-auth-aws-crt
@@ -282,7 +284,6 @@ libraries:
   - software.amazon.awssdk: aws-cbor-protocol
   - software.amazon.awssdk: aws-json-protocol
   - software.amazon.awssdk: third-party-jackson-dataformat-cbor
-  - software.amazon.eventstream: eventstream
 notice: |
   AWS SDK for Java 2.0
   Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -292,24 +293,11 @@ notice: |
 
 ---
 
-name: Amazon Event Stream
-license_category: binary
-module: extensions-core/s3-extensions
-license_name: Apache License version 2.0
-version: 1.0.1
-libraries:
-  - software.amazon.eventstream: eventstream
-notice: |
-  AWS SDK for Java 2.0
-  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-
----
-
 name: AWS CRT
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 0.40.1
+version: 0.50.0
 libraries:
   - software.amazon.awssdk.crt: aws-crt
 notice: |
@@ -322,7 +310,7 @@ name: Jackson
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.22.3
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.core: jackson-core
   - com.fasterxml.jackson.core: jackson-databind
@@ -365,7 +353,7 @@ name: Jackson
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: "2.22"
+version: "2.23"
 libraries:
   - com.fasterxml.jackson.core: jackson-annotations
 
@@ -375,7 +363,7 @@ name: Jackson
 license_category: binary
 module: extensions-contrib/druid-deltalake-extensions
 license_name: Apache License version 2.0
-version: 2.22.3
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.core: jackson-databind
 notice: |
@@ -776,13 +764,13 @@ name: Apache Commons Lang
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.20.0
+version: 3.22.0
 libraries:
   - org.apache.commons: commons-lang3
 notices:
   - commons-lang3: |
       Apache Commons Lang
-      Copyright 2001-2025 The Apache Software Foundation
+      Copyright 2001-2026 The Apache Software Foundation
 
       This product includes software developed at
       The Apache Software Foundation (https://www.apache.org/).
@@ -919,7 +907,7 @@ name: com.nimbusds nimbus-jose-jwt
 license_category: binary
 module: extensions/druid-pac4j
 license_name: Apache License version 2.0
-version: 9.37.3
+version: "10.10"
 libraries:
   - com.nimbusds: nimbus-jose-jwt
 
@@ -929,7 +917,7 @@ name: com.nimbusds content-type
 license_category: binary
 module: extensions/druid-pac4j
 license_name: Apache License version 2.0
-version: 2.2
+version: 2.3
 libraries:
   - com.nimbusds: content-type
 
@@ -939,7 +927,7 @@ name: com.nimbusds oauth2-oidc-sdk
 license_category: binary
 module: extensions/druid-pac4j
 license_name: Apache License version 2.0
-version: 10.8
+version: "11.39"
 libraries:
   - com.nimbusds: oauth2-oidc-sdk
 
@@ -1003,7 +991,7 @@ name: Jackson
 license_category: binary
 module: extensions-core/kubernetes-overlord-extensions
 license_name: Apache License version 2.0
-version: 2.22.3
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.dataformat: jackson-dataformat-properties
 notice: |
@@ -1828,7 +1816,7 @@ name: JSON Small and Fast Parser
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.5.2
+version: 2.6.0
 libraries:
   - net.minidev: json-smart
 
@@ -2037,6 +2025,38 @@ notices:
 
 ---
 
+name: Apache HttpClient 5
+license_category: binary
+module: java-core
+license_name: Apache License version 2.0
+version: 5.6.4
+libraries:
+  - org.apache.httpcomponents.client5: httpclient5
+notices:
+  - httpclient5: |
+      Apache HttpClient
+      Copyright 1999-2021 The Apache Software Foundation
+
+---
+
+name: Apache HttpCore 5
+license_category: binary
+module: java-core
+license_name: Apache License version 2.0
+version: 5.4.3
+libraries:
+  - org.apache.httpcomponents.core5: httpcore5
+  - org.apache.httpcomponents.core5: httpcore5-h2
+notices:
+  - httpcore5: |
+      Apache HttpComponents Core HTTP/1.1
+      Copyright 2005-2021 The Apache Software Foundation
+  - httpcore5-h2: |
+      Apache HttpComponents Core HTTP/2
+      Copyright 2005-2021 The Apache Software Foundation
+
+---
+
 name: Apache Log4j
 license_category: binary
 module: java-core
@@ -2119,13 +2139,13 @@ name: Apache Maven Artifact
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.6.0
+version: 3.10.1
 libraries:
   - org.apache.maven: maven-artifact
 notices:
   - maven-artifact: |
       Maven Artifact
-      Copyright 2001-2018 The Apache Software Foundation
+      Copyright 2001-2026 The Apache Software Foundation
 ---
 
 name: Maven Artifact Resolver Connector Basic
@@ -2287,7 +2307,7 @@ name: Plexus Common Utilities
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.6.1
+version: 3.6.2
 libraries:
   - org.codehaus.plexus: plexus-utils
 notices:
@@ -2309,7 +2329,7 @@ name: Jetty
 license_category: binary
 module: java-core
 license_name: Eclipse Public License 2.0
-version: 12.1.13
+version: 12.1.15
 libraries:
   - org.eclipse.jetty: jetty-alpn-client
   - org.eclipse.jetty: jetty-client
@@ -2653,7 +2673,7 @@ name: LZ4 Java
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 1.11.2
+version: 1.14.0
 libraries:
   - at.yawk.lz4: lz4-java
 
@@ -2868,7 +2888,7 @@ name: JSON Small and Fast Parser
 license_category: binary
 module: druid-pac4j
 license_name: Apache License version 2.0
-version: 2.5.2
+version: 2.6.0
 libraries:
   - net.minidev: json-smart
 ---
@@ -2877,7 +2897,7 @@ name: JSON Small and Fast Parser
 license_category: binary
 module: druid-pac4j
 license_name: Apache License version 2.0
-version: 2.5.2
+version: 2.6.0
 libraries:
   - net.minidev: accessors-smart
 ---
@@ -3081,7 +3101,7 @@ libraries:
 ---
 
 name: Jackson Dataformat Yaml
-version: 2.22.3
+version: 2.23.0
 license_category: binary
 module: extensions/druid-avro-extensions
 license_name: Apache License version 2.0
@@ -3091,7 +3111,7 @@ libraries:
 ---
 
 name: Jackson Dataformat Yaml
-version: 2.22.3
+version: 2.23.0
 license_category: binary
 module: extensions-core/protobuf-extensions
 license_name: Apache License version 2.0
@@ -3104,7 +3124,7 @@ name: Jackson
 license_category: binary
 module: extensions-core/kubernetes-extensions
 license_name: Apache License version 2.0
-version: 2.22.3
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.dataformat: jackson-dataformat-cbor
 notice: |
@@ -3135,7 +3155,7 @@ name: Jackson
 license_category: binary
 module: extensions-core/druid-azure-extensions
 license_name: Apache License version 2.0
-version: 2.22.3
+version: 2.23.0
 libraries:
   - com.fasterxml.jackson.datatype: jackson-datatype-jsr310
 notice: |
@@ -3566,7 +3586,7 @@ name: Apache Parquet
 license_category: binary
 module: extensions/druid-parquet-extensions
 license_name: Apache License version 2.0
-version: 1.16.0
+version: 1.18.2
 libraries:
   - org.apache.parquet: parquet-avro
   - org.apache.parquet: parquet-column
@@ -5257,8 +5277,8 @@ libraries:
 
 name: snappy-java
 license_category: binary
-version: 1.1.10.4
-module: druid-ranger-security
+version: 1.1.10.12
+module: java-core
 license_name: Apache License version 2.0
 libraries:
   - org.xerial.snappy: snappy-java
@@ -5267,9 +5287,12 @@ notices:
       This product includes software developed by Google
        Snappy: http://code.google.com/p/snappy/ (New BSD License)
 
+      This product includes software developed by Apache
+       PureJavaCrc32C from apache-hadoop-common http://hadoop.apache.org/
+       (Apache 2.0 license)
 
-      This library containd statically linked libstdc++. This inclusion is allowed by
-      "GCC RUntime Library Exception"
+      This library contains statically linked libstdc++. This inclusion is allowed by
+      "GCC Runtime Library Exception"
       http://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html
 
       == Contributors ==
@@ -5277,6 +5300,12 @@ notices:
           * Providing benchmark suite
         * Alec Wysoker
           * Performance and memory usage improvement
+
+      Third-Party Notices and Licenses:
+
+      - Hadoop: Apache Hadoop is used as a dependency
+        License: Apache License 2.0
+        Source/Reference: https://github.com/apache/hadoop/blob/trunk/NOTICE.txt
 
 ---
 
