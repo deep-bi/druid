@@ -278,10 +278,32 @@
       <version>${iceberg.core.version}</version>
     </dependency>
    <!--  GlueCatalog needs AWS SDK STS module compile time  -->
+    <!--
+      Don't package SDK modules that lib/ has. With druid.extensions.useExtensionClassloaderFirst=true, the S3 and STS clients
+      still come from lib/, and they fail when this extension has its own copies of the modules they are built on.
+    -->
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>glue</artifactId>
       <version>${aws.sdk.v2.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- glue and kms need this module, and lib/ doesn't have it -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>aws-json-protocol</artifactId>
+      <version>${aws.sdk.v2.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <!-- Iceberg AWS still loads the Apache 4 client reflectively. -->
     <dependency>
@@ -289,6 +311,12 @@
       <artifactId>apache-client</artifactId>
       <version>${aws.sdk.v2.version}</version>
       <scope>runtime</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <!-- software/amazon/awssdk/services/sts/model/Tag needed for GlueCatalog initialize -->
     <dependency>
@@ -312,6 +340,12 @@
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>kms</artifactId>
       <version>${aws.sdk.v2.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
 
     <!-- Iceberg GCSFileIO for reading metadata from GCS -->
@@ -813,6 +847,7 @@
             <ignoredUnusedDeclaredDependencies>
               <ignoredUnusedDeclaredDependency>org.apache.iceberg:iceberg-aws</ignoredUnusedDeclaredDependency>
               <ignoredUnusedDeclaredDependency>software.amazon.awssdk:glue</ignoredUnusedDeclaredDependency>
+              <ignoredUnusedDeclaredDependency>software.amazon.awssdk:aws-json-protocol</ignoredUnusedDeclaredDependency>
               <ignoredUnusedDeclaredDependency>software.amazon.awssdk:s3</ignoredUnusedDeclaredDependency>
               <ignoredUnusedDeclaredDependency>software.amazon.awssdk:sts</ignoredUnusedDeclaredDependency>
               <ignoredUnusedDeclaredDependency>software.amazon.awssdk:kms</ignoredUnusedDeclaredDependency>
