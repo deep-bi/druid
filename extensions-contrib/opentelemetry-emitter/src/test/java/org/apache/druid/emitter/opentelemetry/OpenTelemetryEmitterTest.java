@@ -111,6 +111,35 @@ public class OpenTelemetryEmitterTest
     }
   }
 
+  @Test
+  public void testDefaultExportersOnlyExportSpans()
+  {
+    try (OpenTelemetrySdk sdk = OpenTelemetryEmitterModule.buildOpenTelemetrySdk()) {
+      final String providers = sdk.toString();
+      Assert.assertTrue(providers, providers.contains("OtlpGrpcSpanExporter"));
+      Assert.assertFalse(providers, providers.contains("MetricExporter"));
+      Assert.assertFalse(providers, providers.contains("LogRecordExporter"));
+    }
+  }
+
+  @Test
+  public void testSystemPropertyOverridesDefaultMetricsExporter()
+  {
+    final String previousMetricsExporter = System.getProperty("otel.metrics.exporter");
+    System.setProperty("otel.metrics.exporter", "otlp");
+    try (OpenTelemetrySdk sdk = OpenTelemetryEmitterModule.buildOpenTelemetrySdk()) {
+      final String providers = sdk.toString();
+      Assert.assertTrue(providers, providers.contains("OtlpGrpcMetricExporter"));
+    }
+    finally {
+      if (previousMetricsExporter == null) {
+        System.clearProperty("otel.metrics.exporter");
+      } else {
+        System.setProperty("otel.metrics.exporter", previousMetricsExporter);
+      }
+    }
+  }
+
   // Check that we don't call "emitQueryTimeEvent" method for event that is not instance of ServiceMetricEvent
   @Test
   public void testNoEmitNotServiceMetric()
