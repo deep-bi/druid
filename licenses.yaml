@@ -2126,7 +2126,7 @@ name: Plexus Common Utilities
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.1.0
+version: 3.6.2
 libraries:
   - org.codehaus.plexus: plexus-utils
 notices:
