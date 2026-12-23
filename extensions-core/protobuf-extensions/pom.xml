@@ -97,11 +97,6 @@
           <artifactId>lz4-java</artifactId>
           <groupId>org.lz4</groupId>
         </exclusion>
-        <!-- zstd-jni is already provided by druid-processing; keep a single Druid-managed native library version. -->
-        <exclusion>
-          <artifactId>zstd-jni</artifactId>
-          <groupId>com.github.luben</groupId>
-        </exclusion>
       </exclusions>
     </dependency>
     <dependency>

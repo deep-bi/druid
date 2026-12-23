@@ -261,7 +261,7 @@ name: AWS SDK for Java 2
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.58.0
+version: 2.55.6
 libraries:
   - software.amazon.awssdk: annotations
   - software.amazon.awssdk: apache-client
@@ -277,7 +277,6 @@ libraries:
   - software.amazon.awssdk: crt-core
   - software.amazon.awssdk: ec2
   - software.amazon.awssdk: endpoints-spi
-  - software.amazon.awssdk: eventstream
   - software.amazon.awssdk: http-auth
   - software.amazon.awssdk: http-auth-aws
   - software.amazon.awssdk: http-auth-aws-crt
@@ -305,6 +304,7 @@ libraries:
   - software.amazon.awssdk: aws-cbor-protocol
   - software.amazon.awssdk: aws-json-protocol
   - software.amazon.awssdk: third-party-jackson-dataformat-cbor
+  - software.amazon.eventstream: eventstream
 notice: |
   AWS SDK for Java 2.0
   Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -314,11 +314,24 @@ notice: |
 
 ---
 
+name: Amazon Event Stream
+license_category: binary
+module: extensions/druid-s3-extensions
+license_name: Apache License version 2.0
+version: 1.0.1
+libraries:
+  - software.amazon.eventstream: eventstream
+notice: |
+  AWS SDK for Java 2.0
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+---
+
 name: AWS CRT
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 0.50.0
+version: 0.48.4
 libraries:
   - software.amazon.awssdk.crt: aws-crt
 notice: |
@@ -331,7 +344,7 @@ name: Jackson
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.22.4
 libraries:
   - com.fasterxml.jackson.core: jackson-core
   - com.fasterxml.jackson.core: jackson-databind
@@ -374,7 +387,7 @@ name: Jackson
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: "2.23"
+version: "2.22"
 libraries:
   - com.fasterxml.jackson.core: jackson-annotations
 
@@ -384,7 +397,7 @@ name: Jackson
 license_category: binary
 module: extensions-contrib/druid-deltalake-extensions
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.22.4
 libraries:
   - com.fasterxml.jackson.core: jackson-databind
 notice: |
@@ -808,7 +821,7 @@ name: Apache Commons Lang
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.22.0
+version: 3.21.0
 libraries:
   - org.apache.commons: commons-lang3
 notices:
@@ -1007,7 +1020,7 @@ name: com.nimbusds oauth2-oidc-sdk
 license_category: binary
 module: extensions/druid-pac4j
 license_name: Apache License version 2.0
-version: "11.39"
+version: 11.38.2
 libraries:
   - com.nimbusds: oauth2-oidc-sdk
 
@@ -1132,7 +1145,7 @@ name: Jackson
 license_category: binary
 module: extensions/druid-kubernetes-overlord-extensions
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.22.4
 libraries:
   - com.fasterxml.jackson.dataformat: jackson-dataformat-properties
 notice: |
@@ -2174,7 +2187,7 @@ name: Apache Maven Artifact
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 3.10.1
+version: 3.10.0
 libraries:
   - org.apache.maven: maven-artifact
 notices:
@@ -2403,7 +2416,7 @@ name: Jetty
 license_category: binary
 module: java-core
 license_name: Eclipse Public License 2.0
-version: 12.1.15
+version: 12.1.13
 libraries:
   - org.eclipse.jetty: jetty-alpn-client
   - org.eclipse.jetty: jetty-client
@@ -2640,7 +2653,7 @@ name: LZ4 Java
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 1.14.0
+version: 1.12.0
 libraries:
   - at.yawk.lz4: lz4-java
 
@@ -2839,7 +2852,7 @@ libraries:
 ---
 
 name: Kafka clients
-version: 8.4.1-ccs
+version: 6.2.12-ccs
 license_category: binary
 module: extensions/druid-avro-extensions
 license_name: Apache License version 2.0
@@ -2848,7 +2861,7 @@ libraries:
 
 ---
 name: Kafka-schema-registry-client
-version: 8.4.1
+version: 8.3.2
 license_category: binary
 module: extensions/druid-avro-extensions
 license_name: Apache License version 2.0
@@ -2871,7 +2884,7 @@ libraries:
 ---
 
 name: Jackson Dataformat Yaml
-version: 2.23.0
+version: 2.22.4
 license_category: binary
 module: extensions/druid-avro-extensions
 license_name: Apache License version 2.0
@@ -2881,7 +2894,7 @@ libraries:
 ---
 
 name: Jackson Dataformat Yaml
-version: 2.23.0
+version: 2.22.4
 license_category: binary
 module: extensions/druid-protobuf-extensions
 license_name: Apache License version 2.0
@@ -2894,7 +2907,7 @@ name: Jackson
 license_category: binary
 module: extensions/druid-kubernetes-extensions
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.22.4
 libraries:
   - com.fasterxml.jackson.dataformat: jackson-dataformat-cbor
 notice: |
@@ -2925,7 +2938,7 @@ name: Jackson
 license_category: binary
 module: extensions/druid-azure-extensions
 license_name: Apache License version 2.0
-version: 2.23.0
+version: 2.22.4
 libraries:
   - com.fasterxml.jackson.datatype: jackson-datatype-jsr310
 notice: |
@@ -3556,7 +3569,7 @@ name: Apache Parquet
 license_category: binary
 module: extensions/druid-parquet-extensions
 license_name: Apache License version 2.0
-version: 1.18.2
+version: 1.18.1
 libraries:
   - org.apache.parquet: parquet-avro
   - org.apache.parquet: parquet-column
@@ -3650,7 +3663,7 @@ name: JCodings
 license_category: binary
 module: java-core
 license_name: MIT License
-version: 1.0.65
+version: 1.0.64
 copyright: JRuby Team
 license_file_path: licenses/bin/jcodings.MIT
 libraries:
@@ -3662,7 +3675,7 @@ name: Joni
 license_category: binary
 module: java-core
 license_name: MIT License
-version: 2.2.10
+version: 2.2.7
 copyright: JRuby Team
 license_file_path: licenses/bin/joni.MIT
 libraries:
@@ -7747,7 +7760,7 @@ libraries:
 ---
 
 name: Kafka Schema Registry Client
-version: 8.4.1
+version: 8.3.2
 license_category: binary
 module: extensions/druid-protobuf-extensions
 license_name: Apache License version 2.0
@@ -7760,7 +7773,7 @@ libraries:
 ---
 
 name: Jackson Datatype JDK8
-version: 2.23.0
+version: 2.22.4
 license_category: binary
 module: extensions/druid-protobuf-extensions
 license_name: Apache License version 2.0
@@ -7780,7 +7793,7 @@ libraries:
 ---
 
 name: Confluent Kafka Client
-version: 8.4.1-ccs
+version: 8.3.2-ccs
 license_category: binary
 module: extensions/druid-protobuf-extensions
 license_name: Apache License version 2.0
