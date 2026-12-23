@@ -1086,7 +1086,7 @@ name: Jackson 3
 license_category: binary
 module: extensions/druid-kubernetes-overlord-extensions
 license_name: Apache License version 2.0
-version: 3.2.3
+version: 3.2.4
 additional_license_statement: includes FastDoubleParser and Schubfach code under MIT, Boost Software License 1.0, and BSD-2-Clause licenses
 license_file_path:
   - licenses/bin/jackson3-FastDoubleParser.LICENSE
@@ -1176,7 +1176,7 @@ name: vertx
 license_category: binary
 module: extensions/druid-kubernetes-overlord-extensions
 license_name: Apache License version 2.0
-version: 4.5.34
+version: 4.5.38
 libraries:
   - io.vertx: vertx-auth-common
   - io.vertx: vertx-core
@@ -2653,7 +2653,7 @@ name: LZ4 Java
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 1.12.0
+version: 1.12.1
 libraries:
   - at.yawk.lz4: lz4-java
 
@@ -3888,7 +3888,7 @@ name: PostgreSQL JDBC Driver
 license_category: binary
 module: extensions/druid-lookups-cached-single
 license_name: BSD-2-Clause License
-version: 42.7.13
+version: 42.7.15
 copyright: PostgreSQL Global Development Group
 license_file_path: licenses/bin/postgresql.BSD2
 libraries:
@@ -3900,7 +3900,7 @@ name: PostgreSQL JDBC Driver
 license_category: binary
 module: extensions/druid-lookups-cached-global
 license_name: BSD-2-Clause License
-version: 42.7.13
+version: 42.7.15
 copyright: PostgreSQL Global Development Group
 license_file_path: licenses/bin/postgresql.BSD2
 libraries:
@@ -3912,7 +3912,7 @@ name: PostgreSQL JDBC Driver
 license_category: binary
 module: extensions/postgresql-metadata-storage
 license_name: BSD-2-Clause License
-version: 42.7.13
+version: 42.7.15
 copyright: PostgreSQL Global Development Group
 license_file_path: licenses/bin/postgresql.BSD2
 libraries:
@@ -4351,7 +4351,7 @@ name: Google APIs Client Library For Java
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.7.2
+version: 2.9.2
 libraries:
   - com.google.api-client: google-api-client
 
@@ -4372,7 +4372,7 @@ name: Google HTTP Client Library For Java
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 1.45.2
+version: 2.0.0
 libraries:
   - com.google.http-client: google-http-client-apache-v2
   - com.google.http-client: google-http-client-gson
@@ -5530,7 +5530,7 @@ libraries:
 
 name: snappy-java
 license_category: binary
-version: 1.1.10.12
+version: 1.1.10.13
 module: java-core
 license_name: Apache License version 2.0
 libraries:
