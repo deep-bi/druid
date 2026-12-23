@@ -22,7 +22,6 @@ package org.apache.druid.security.pac4j;
 import com.google.common.collect.ImmutableMap;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.proc.BadJOSEException;
-import com.nimbusds.oauth2.sdk.id.Audience;
 import com.nimbusds.oauth2.sdk.id.Issuer;
 import com.nimbusds.oauth2.sdk.id.Subject;
 import com.nimbusds.openid.connect.sdk.claims.IDTokenClaimsSet;
@@ -39,7 +38,6 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Collections;
-import java.util.Date;
 
 public class JwtAuthenticatorTest
 {
@@ -119,9 +117,9 @@ public class JwtAuthenticatorTest
     EasyMock.expect(tokenValidator.validate(EasyMock.anyObject(), EasyMock.anyObject()))
             .andReturn(new IDTokenClaimsSet(new Issuer("foo"),
                                             new Subject("testsub"),
-                                            Collections.singletonList(new Audience("testClient")),
-                                            new Date(1000),
-                                            new Date(0)
+                                            Collections.emptyList(),
+                                            null,
+                                            null
             ));
     EasyMock.replay(tokenValidator);
 
@@ -161,9 +159,9 @@ public class JwtAuthenticatorTest
     EasyMock.expect(tokenValidator.validate(EasyMock.anyObject(), EasyMock.anyObject()))
             .andReturn(new IDTokenClaimsSet(new Issuer("test"),
                                             new Subject("testsub"),
-                                            Collections.singletonList(new Audience("testClient")),
-                                            new Date(1000),
-                                            new Date(0)
+                                            Collections.emptyList(),
+                                            null,
+                                            null
             ));
     EasyMock.replay(tokenValidator);
 
