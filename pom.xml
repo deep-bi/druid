@@ -122,6 +122,8 @@
         <jna.version>5.19.1</jna.version>
         <jna-platform.version>5.19.1</jna-platform.version>
         <hadoop.compile.version>3.5.0</hadoop.compile.version>
+        <!-- Hadoop 3.5.0 with newer versions of the shaded libraries, from https://github.com/deep-bi/maven-repo -->
+        <hadoop-client-runtime.version>3.5.0-deepbi1</hadoop-client-runtime.version>
         <graaljs.version>25.3.4.1</graaljs.version>
         <mockito.version>5.24.0</mockito.version>
         <!-- AWS SDK v1 is still used as a transitive dependency by Hadoop and Ranger extensions.
@@ -292,6 +294,15 @@
         <repository>
             <id>cflt-public</id>
             <url>https://packages.confluent.io/maven/</url>
+            <snapshots>
+               <enabled>false</enabled>
+            </snapshots>
+        </repository>
+
+        <!-- Pinned to a commit. To use a newer artifact, change the commit in the URL. -->
+        <repository>
+            <id>deep-bi-maven-repo</id>
+            <url>https://raw.githubusercontent.com/deep-bi/maven-repo/487fff25295e8ce20adea45e24c7810a73dcd910</url>
             <snapshots>
                <enabled>false</enabled>
             </snapshots>
@@ -1558,7 +1569,7 @@
           <dependency>
             <groupId>org.apache.hadoop</groupId>
             <artifactId>hadoop-client-runtime</artifactId>
-            <version>${hadoop.compile.version}</version>
+            <version>${hadoop-client-runtime.version}</version>
           </dependency>
           <dependency>
             <groupId>org.immutables</groupId>
