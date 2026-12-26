@@ -40,11 +40,15 @@ import org.apache.druid.java.util.emitter.core.HttpEmitterConfig;
 import org.apache.druid.java.util.emitter.core.HttpPostEmitter;
 import org.apache.druid.server.security.TLSUtils;
 import org.asynchttpclient.AsyncHttpClient;
+import org.asynchttpclient.AsyncHttpClientConfig;
 import org.asynchttpclient.DefaultAsyncHttpClient;
 import org.asynchttpclient.DefaultAsyncHttpClientConfig;
+import org.asynchttpclient.netty.ssl.DefaultSslEngineFactory;
 
 import javax.annotation.Nullable;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLParameters;
 import java.security.NoSuchAlgorithmException;
 
 /**
@@ -86,6 +90,7 @@ public class HttpEmitterModule implements Module
         .setNettyTimer(new HashedWheelTimer(Execs.makeThreadFactory(timerThreadNameFormat)));
     if (sslContext != null) {
       builder.setSslContext(new JdkSslContext(sslContext, true, ClientAuth.NONE));
+      builder.setSslEngineFactory(new HostnameVerifyingSslEngineFactory());
     }
     return new DefaultAsyncHttpClient(builder.build());
   }
@@ -137,5 +142,23 @@ public class HttpEmitterModule implements Module
       effectiveSSLContext = sslContext;
     }
     return effectiveSSLContext;
+  }
+
+  /**
+   * Checks that the server's certificate matches its host name. {@link DefaultSslEngineFactory} only does this for TLS
+   * contexts that it builds itself, so it has to be turned on here for the one that Druid supplies.
+   */
+  private static class HostnameVerifyingSslEngineFactory extends DefaultSslEngineFactory
+  {
+    @Override
+    protected void configureSslEngine(SSLEngine sslEngine, AsyncHttpClientConfig config)
+    {
+      super.configureSslEngine(sslEngine, config);
+      if (!config.isDisableHttpsEndpointIdentificationAlgorithm()) {
+        final SSLParameters sslParameters = sslEngine.getSSLParameters();
+        sslParameters.setEndpointIdentificationAlgorithm("HTTPS");
+        sslEngine.setSSLParameters(sslParameters);
+      }
+    }
   }
 }
