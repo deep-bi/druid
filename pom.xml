@@ -1003,7 +1003,19 @@
             <dependency>
                 <groupId>org.asynchttpclient</groupId>
                 <artifactId>async-http-client</artifactId>
-                <version>3.0.2</version>
+                <version>3.0.14</version>
+                <exclusions>
+                    <!-- Netty 4.2 split these two out of netty-codec. Netty 4.1 doesn't have them, and the 4.2 jars contain the
+                         same classes as netty-codec 4.1. -->
+                    <exclusion>
+                        <groupId>io.netty</groupId>
+                        <artifactId>netty-codec-base</artifactId>
+                    </exclusion>
+                    <exclusion>
+                        <groupId>io.netty</groupId>
+                        <artifactId>netty-codec-compression</artifactId>
+                    </exclusion>
+                </exclusions>
             </dependency>
             <dependency>
                 <groupId>net.java.dev.jna</groupId>
