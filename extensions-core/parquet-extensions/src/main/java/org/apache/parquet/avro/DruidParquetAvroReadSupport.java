@@ -19,7 +19,6 @@
 
 package /*CHECKSTYLE.OFF: PackageName*/org.apache.parquet.avro/*CHECKSTYLE.ON: PackageName*/;
 
-import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.druid.data.input.avro.AvroParseSpec;
 import org.apache.druid.data.input.impl.DimensionSchema;
@@ -34,13 +33,14 @@ import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.Type;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * This class must be in the package org.apache.parquet.avro to access {@link AvroRecordMaterializer}'s constructor
+ * Reads Parquet files as Avro {@link GenericRecord}s, limited to the columns that the Hadoop ingestion job uses
  */
 public class DruidParquetAvroReadSupport extends AvroReadSupport<GenericRecord>
 {
@@ -116,8 +116,6 @@ public class DruidParquetAvroReadSupport extends AvroReadSupport<GenericRecord>
     if (!explicitlySet) {
       configuration.setBoolean(jobProp, false);
     }
-    MessageType parquetSchema = readContext.getRequestedSchema();
-    Schema avroSchema = new AvroSchemaConverter(configuration).convert(parquetSchema);
 
     Class<? extends AvroDataSupplier> suppClass = configuration.getClass(
         AVRO_DATA_SUPPLIER,
@@ -125,6 +123,15 @@ public class DruidParquetAvroReadSupport extends AvroReadSupport<GenericRecord>
         AvroDataSupplier.class
     );
     AvroDataSupplier supplier = ReflectionUtils.newInstance(suppClass, configuration);
-    return new AvroRecordMaterializer<>(parquetSchema, avroSchema, supplier.get());
+
+    // Let AvroReadSupport create the materializer, because the materializer's constructor changed in parquet-avro 1.15.2
+    // and a Hadoop cluster may load its own older parquet-avro ahead of Druid's. The metadata maps are empty so that the
+    // Avro schema is always converted from the Parquet schema, and never taken from the file.
+    return new AvroReadSupport<GenericRecord>(supplier.get()).prepareForRead(
+        configuration,
+        Collections.emptyMap(),
+        fileSchema,
+        new ReadContext(readContext.getRequestedSchema(), Collections.emptyMap())
+    );
   }
 }
