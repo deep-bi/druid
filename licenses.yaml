@@ -3238,6 +3238,16 @@ libraries:
 
 ---
 
+name: LZ4 Java
+license_category: binary
+module: extensions/druid-kafka-indexing-service
+license_name: Apache License version 2.0
+version: 1.10.1
+libraries:
+  - at.yawk.lz4: lz4-java
+
+---
+
 name: Apache Kafka
 version: 3.9.2
 license_category: binary
@@ -4246,6 +4256,16 @@ copyright: Oracle and/or its affiliates
 license_file_path: licenses/bin/javax.activation-api.CDDL11
 libraries:
   - javax.activation: javax.activation-api
+
+---
+
+name: LZ4 Java
+license_category: binary
+module: extensions/kafka-extraction-namespace
+license_name: Apache License version 2.0
+version: 1.10.1
+libraries:
+  - at.yawk.lz4: lz4-java
 
 ---
 
