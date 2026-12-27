@@ -70,14 +70,6 @@
   </suppress>
 
   <suppress>
-    <!-- LDAP authentication check bypass FP no exploitability analysis -->
-    <notes><![CDATA[
-     file name: derby-10.14.2.0.jar
-     ]]></notes>
-    <cve>CVE-2022-46337</cve>
-  </suppress>
-
-  <suppress>
     <!-- False positive fixed in 9.4.52
     https://nvd.nist.gov/vuln/detail/CVE-2023-36479 -->
     <notes><![CDATA[
