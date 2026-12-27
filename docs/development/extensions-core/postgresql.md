@@ -83,11 +83,21 @@ In most cases, the configuration options map directly to the [postgres JDBC conn
 | `druid.metadata.postgres.ssl.sslFactoryArg` | An optional argument passed to the sslFactory's constructor | none | no |
 | `druid.metadata.postgres.ssl.sslMode` | The sslMode. Possible values are "disable", "require", "verify-ca", "verify-full", "allow" and "prefer"| none | no |
 | `druid.metadata.postgres.ssl.sslCert` | The full path to the certificate file. | none | no |
-| `druid.metadata.postgres.ssl.sslKey` | The full path to the key file. | none | no |
+| `druid.metadata.postgres.ssl.sslKey` | The full path to the key file. If the key is in `PKCS-8` format, other users must not be able to read the file: set its mode to `0600` or stricter. If root owns the file, `0640` is also allowed. Kubernetes mounts secrets with mode `0644` by default, so set `defaultMode` on the volume. | none | no |
 | `druid.metadata.postgres.ssl.sslRootCert` | The full path to the root certificate. | none | no |
 | `druid.metadata.postgres.ssl.sslHostNameVerifier` | The classname of the hostname verifier. | none | no |
 | `druid.metadata.postgres.ssl.sslPasswordCallback` | The classname of the SSL password provider. | none | no |
 | `druid.metadata.postgres.dbTableSchema` | druid meta table schema | `public` | no |
+
+### TLS settings in the connection URI
+
+If you set `ssl` in the connection URI, set `sslmode` too. Without `sslmode`, the driver requires TLS only if `ssl` is `true` or empty. With any other value, such as `ssl=require`, it can connect without TLS.
+
+### Several hosts in the connection URI
+
+The PostgreSQL driver has a known issue if the connection URI lists more than one host, for example `jdbc:postgresql://host1,host2/druid`. If `host1` doesn't respond, the driver spends the whole `connectTimeout` on it and leaves 1 ms to connect to `host2`. Unless `host2` answers within that time, the connection fails. Failover still works if `host1` refuses the connection.
+
+Until a [driver release](https://github.com/pgjdbc/pgjdbc/issues/4514) fixes this, use a single address in the URI, such as a virtual IP or a proxy in front of the database.
 
 ## PostgreSQL input source
 
