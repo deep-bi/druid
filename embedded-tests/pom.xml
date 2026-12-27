@@ -301,9 +301,10 @@
       <version>${project.parent.version}</version>
       <scope>test</scope>
       <exclusions>
+        <!-- Use the shaded Hadoop client from druid-hdfs-storage. Iceberg's Hadoop libraries have another version. -->
         <exclusion>
           <groupId>org.apache.hadoop</groupId>
-          <artifactId>hadoop-common</artifactId>
+          <artifactId>*</artifactId>
         </exclusion>
       </exclusions>
     </dependency>
@@ -443,7 +444,7 @@
     <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-client-minicluster</artifactId>
-      <version>${hadoop.compile.version}</version>
+      <version>${hadoop-client.version}</version>
       <scope>test</scope>
     </dependency>
     <dependency>

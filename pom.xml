@@ -117,7 +117,12 @@
         <slf4j.version>2.0.20</slf4j.version>
         <jna.version>5.18.1</jna.version>
         <jna-platform.version>5.18.1</jna-platform.version>
+        <!-- Hadoop in druid-kerberos, druid-iceberg-extensions and ambari-metrics-emitter, which use the unshaded libraries -->
         <hadoop.compile.version>3.3.6</hadoop.compile.version>
+        <!-- Hadoop in the extensions that use the shaded client. Keep hadoop-aws in these extensions on the same version. -->
+        <hadoop-client.version>3.4.3</hadoop-client.version>
+        <!-- Hadoop 3.4.3 with newer versions of the shaded libraries, from https://github.com/deep-bi/maven-repo -->
+        <hadoop-client-runtime.version>3.4.3-deepbi2</hadoop-client-runtime.version>
         <graaljs.version>22.3.5</graaljs.version>
         <mockito.version>5.23.0</mockito.version>
         <!-- AWS SDK v1 is still used as a transitive dependency by Hadoop and Ranger extensions.
@@ -301,9 +306,13 @@
             </snapshots>
         </repository>
 
+        <!-- Pinned to a commit. To use a newer artifact, change the commit in the URL. -->
         <repository>
             <id>deep-bi-github-artifact</id>
-            <url>https://raw.githubusercontent.com/deep-bi/maven-repo/main</url>
+            <url>https://raw.githubusercontent.com/deep-bi/maven-repo/487fff25295e8ce20adea45e24c7810a73dcd910</url>
+            <snapshots>
+               <enabled>false</enabled>
+            </snapshots>
         </repository>
     </repositories>
 
@@ -1522,6 +1531,16 @@
             <artifactId>hadoop-hdfs-client</artifactId>
             <version>${hadoop.compile.version}</version>
             <scope>provided</scope>
+          </dependency>
+          <dependency>
+            <groupId>org.apache.hadoop</groupId>
+            <artifactId>hadoop-client-api</artifactId>
+            <version>${hadoop-client.version}</version>
+          </dependency>
+          <dependency>
+            <groupId>org.apache.hadoop</groupId>
+            <artifactId>hadoop-client-runtime</artifactId>
+            <version>${hadoop-client-runtime.version}</version>
           </dependency>
           <dependency>
             <groupId>org.immutables</groupId>
