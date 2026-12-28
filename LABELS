@@ -6,10 +6,10 @@ This product bundles fonts from Font Awesome Free version 4.2.0, copyright Font 
  which is available under the SIL OFL 1.1. For details, see licenses/bin/font-awesome.silofl
   * https://fontawesome.com/
 
-This product bundles JavaBeans Activation Framework version 1.2.0, copyright Oracle and/or its affiliates.,
- which is available under the CDDL 1.1. For details, see licenses/bin/javax.activation.CDDL11
-  * https://github.com/javaee/activation
-  * com.sun.activation:javax.activation
+This product bundles JavaBeans Activation Framework version 1.2.2, copyright Oracle and/or its affiliates.,
+ which is available under the Eclipse Distribution License 1.0. For details, see licenses/bin/jakarta.EDL1
+  * https://github.com/eclipse-ee4j/jaf
+  * com.sun.activation:jakarta.activation
 
 This product bundles Jersey version 1.19.3, copyright Oracle and/or its affiliates.,
  which is available under the CDDL 1.1. For details, see licenses/bin/jersey.CDDL11

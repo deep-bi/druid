@@ -310,6 +310,8 @@ def build_compatible_license_names():
     compatible_licenses['Bouncy Castle Licence'] = 'MIT License'
     compatible_licenses['SPDX-License-Identifier: MIT'] = 'MIT License'
 
+    compatible_licenses['MIT-0'] = 'MIT No Attribution'
+
     compatible_licenses['The Go license'] = 'The Go license'
 
     compatible_licenses['-'] = '-'

@@ -522,7 +522,7 @@ name: Netty Reactive Streams
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.0.0
+version: 2.0.17
 libraries:
   - com.typesafe.netty: netty-reactive-streams
 
@@ -2042,10 +2042,18 @@ name: AsyncHttpClient asynchttpclient
 license_category: binary
 module: java-core
 license_name: Apache License version 2.0
-version: 2.5.3
+version: 2.16.1
 libraries:
   - org.asynchttpclient: async-http-client
   - org.asynchttpclient: async-http-client-netty-utils
+
+---
+
+name: Public Suffix List bundled by AsyncHttpClient
+license_category: binary
+module: java-core
+license_name: Mozilla Public License Version 2.0
+license_file_path: licenses/bin/public-suffix-list.MPL2
 
 ---
 
@@ -3638,12 +3646,12 @@ libraries:
 name: JavaBeans Activation Framework
 license_category: binary
 module: java-core
-license_name: CDDL 1.1
-version: 1.2.0
+license_name: Eclipse Distribution License 1.0
+version: 1.2.2
 copyright: Oracle and/or its affiliates.
-license_file_path: licenses/bin/javax.activation.CDDL11
+license_file_path: licenses/bin/jakarta.EDL1
 libraries:
-  - com.sun.activation: javax.activation
+  - com.sun.activation: jakarta.activation
 
 ---
 
@@ -3906,9 +3914,9 @@ libraries:
 name: Reactive Streams
 license_category: binary
 module: java-core
-license_name: Creative Commons CC0
-version: 1.0.2
-license_file_path: licenses/bin/reactive-streams.CC0
+license_name: MIT-0
+version: 1.0.4
+license_file_path: licenses/bin/reactive-streams.MIT0
 libraries:
   - org.reactivestreams: reactive-streams
 
