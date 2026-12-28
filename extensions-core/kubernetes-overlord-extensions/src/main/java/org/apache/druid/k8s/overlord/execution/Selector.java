@@ -82,7 +82,8 @@ public class Selector
         }
         Object tagValue = tags.get(tagKey);
 
-        return tagValue != null && tagValues.contains((String) tagValue);
+        // Tag values can be of any type, but conditions match strings only.
+        return tagValue instanceof String value && tagValues.contains(value);
       });
     }
 

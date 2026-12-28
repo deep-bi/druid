@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -151,6 +152,40 @@ public class SelectorTest
     );
 
     Assertions.assertFalse(selector.evaluate(task));
+  }
+
+  @Test
+  public void shouldReturnFalseWhenTagValueIsNotString()
+  {
+    final Selector selector = new Selector(
+        "TestSelector",
+        ImmutableMap.of("tag1", Set.of("1", "true", "[a]", "{a=b}")),
+        null,
+        null
+    );
+
+    for (final Object tagValue : List.of(1, 1L, true, List.of("a"), Map.of("a", "b"))) {
+      final Task task = NoopTask.create();
+      task.addToContext(DruidMetrics.TAGS, ImmutableMap.of("tag1", tagValue));
+
+      Assertions.assertFalse(selector.evaluate(task), () -> "tag value: " + tagValue);
+    }
+  }
+
+  @Test
+  public void shouldReturnTrueWhenOnlyOtherTagIsNotString()
+  {
+    final Task task = NoopTask.create();
+    task.addToContext(DruidMetrics.TAGS, ImmutableMap.of("tag1", "tag1value", "tag2", 1));
+
+    final Selector selector = new Selector(
+        "TestSelector",
+        ImmutableMap.of("tag1", Set.of("tag1value")),
+        null,
+        null
+    );
+
+    Assertions.assertTrue(selector.evaluate(task));
   }
 
   @Test

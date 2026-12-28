@@ -64,6 +64,7 @@ import org.apache.druid.rpc.ServiceClientFactory;
 import org.apache.druid.rpc.indexing.OverlordClient;
 import org.apache.druid.segment.realtime.ChatHandler;
 import org.apache.druid.server.DruidNode;
+import org.apache.druid.server.coordination.BroadcastDatasourceLoadingSpec;
 import org.apache.druid.server.lookup.cache.LookupLoadingSpec;
 import org.apache.druid.storage.StorageConnector;
 import org.apache.druid.storage.StorageConnectorProvider;
@@ -105,7 +106,9 @@ public class IndexerControllerContext implements ControllerContext
       Tasks.STORE_EMPTY_COLUMNS_KEY,
       BaseQuery.QUERY_ID,
       BaseQuery.SQL_QUERY_ID,
-      QueryContexts.ENABLE_DEBUG
+      QueryContexts.ENABLE_DEBUG,
+      BroadcastDatasourceLoadingSpec.CTX_BROADCAST_DATASOURCE_LOADING_MODE,
+      BroadcastDatasourceLoadingSpec.CTX_BROADCAST_DATASOURCES_TO_LOAD
   );
 
   private final MSQControllerTask task;
@@ -421,6 +424,9 @@ public class IndexerControllerContext implements ControllerContext
       }
     }
 
+    // Validate the broadcast settings here. If a worker task fails to start because of them, the user doesn't see why.
+    BroadcastDatasourceLoadingSpec.createFromContext(taskContext, BroadcastDatasourceLoadingSpec.ALL);
+
     // Put the lookup loading info in the task context to facilitate selective loading of lookups.
     if (controllerTaskContext.get(LookupLoadingSpec.CTX_LOOKUP_LOADING_MODE) != null) {
       taskContext.put(
@@ -440,6 +446,9 @@ public class IndexerControllerContext implements ControllerContext
     Map<String, Object> tags = (Map<String, Object>) controllerTaskContext.get(DruidMetrics.TAGS);
     if (tags != null) {
       taskContext.put(DruidMetrics.TAGS, tags);
+    } else if (workerContextMap.get(DruidMetrics.TAGS) instanceof Map) {
+      // SQL queries have their tags in the query context only. Skip any other type, because tasks need tags to be a map.
+      taskContext.put(DruidMetrics.TAGS, workerContextMap.get(DruidMetrics.TAGS));
     }
 
     return ImmutableMap.copyOf(taskContext);
