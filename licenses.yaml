@@ -2490,8 +2490,17 @@ module: java-core
 license_name: Apache License version 2.0
 version: 1.8.1
 libraries:
-  - at.yawk.lz4: lz4-java
   - org.lz4: lz4-java
+
+---
+
+name: LZ4 Java
+license_category: binary
+module: java-core
+license_name: Apache License version 2.0
+version: 1.12.1
+libraries:
+  - at.yawk.lz4: lz4-java
 
 ---
 
@@ -3243,16 +3252,6 @@ license_name: Apache License version 2.0
 version: 3.3.6
 libraries:
   - org.apache.hadoop: hadoop-client-api
-
----
-
-name: LZ4 Java
-license_category: binary
-module: extensions/druid-kafka-indexing-service
-license_name: Apache License version 2.0
-version: 1.10.1
-libraries:
-  - at.yawk.lz4: lz4-java
 
 ---
 
@@ -4264,16 +4263,6 @@ copyright: Oracle and/or its affiliates
 license_file_path: licenses/bin/javax.activation-api.CDDL11
 libraries:
   - javax.activation: javax.activation-api
-
----
-
-name: LZ4 Java
-license_category: binary
-module: extensions/kafka-extraction-namespace
-license_name: Apache License version 2.0
-version: 1.10.1
-libraries:
-  - at.yawk.lz4: lz4-java
 
 ---
 
