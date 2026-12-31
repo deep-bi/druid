@@ -238,7 +238,7 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
     for (File dictFile : dictionaryFiles) {
       try (
           final InputStream fileStream = Files.newInputStream(dictFile.toPath());
-          final LZ4BlockInputStream blockStream = new LZ4BlockInputStream(fileStream);
+          final LZ4BlockInputStream blockStream = openSpilledData(fileStream);
           final MappingIterator<String> dictIterator = spillMapper.readValues(
               spillMapper.getFactory().createParser(blockStream),
               spillMapper.getTypeFactory().constructType(String.class)
@@ -351,13 +351,22 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
   {
     try {
       return spillMapper.readValues(
-          spillMapper.getFactory().createParser(new LZ4BlockInputStream(new FileInputStream(file))),
+          spillMapper.getFactory().createParser(openSpilledData(new FileInputStream(file))),
           spillMapper.getTypeFactory().constructParametricType(ReusableEntry.class, keyClazz)
       );
     }
     catch (IOException e) {
       throw new RuntimeException(e);
     }
+  }
+
+  /**
+   * Opens data written by {@link #spill}. The builder uses the native decompressor when it is available, unlike
+   * {@link LZ4BlockInputStream#LZ4BlockInputStream(InputStream)}, which uses a slower Java one since lz4-java 1.8.1.
+   */
+  private static LZ4BlockInputStream openSpilledData(final InputStream in)
+  {
+    return LZ4BlockInputStream.newBuilder().build(in);
   }
 
   private void deleteFiles()
