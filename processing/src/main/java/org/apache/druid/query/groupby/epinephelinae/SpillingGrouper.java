@@ -292,7 +292,7 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
     for (File dictFile : dictionaryFiles) {
       try (
           final InputStream fileStream = Files.newInputStream(dictFile.toPath());
-          final LZ4BlockInputStream blockStream = new LZ4BlockInputStream(fileStream);
+          final LZ4BlockInputStream blockStream = openSpilledData(fileStream);
           final MappingIterator<String> dictIterator = spillMapper.readValues(
               spillMapper.getFactory().createParser(blockStream),
               spillMapper.getTypeFactory().constructType(String.class)
@@ -433,7 +433,7 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
     try {
       for (final byte[] runBytes : pendingSpillRuns) {
         readers.add(spillMapper.readValues(
-            spillMapper.getFactory().createParser(new LZ4BlockInputStream(new ByteArrayInputStream(runBytes))),
+            spillMapper.getFactory().createParser(openSpilledData(new ByteArrayInputStream(runBytes))),
             spillMapper.getTypeFactory().constructParametricType(ReusableEntry.class, keySerde.keyClazz())
         ));
       }
@@ -513,7 +513,7 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
   {
     final InputStream in;
     try {
-      in = new LZ4BlockInputStream(new FileInputStream(file));
+      in = openSpilledData(new FileInputStream(file));
     }
     catch (IOException e) {
       throw new RuntimeException(e);
@@ -528,6 +528,16 @@ public class SpillingGrouper<KeyType> implements Grouper<KeyType>
       // the stream is closed by the returned iterator, so a failure to create it must close the stream here
       throw CloseableUtils.closeAndWrapInCatch(t, in);
     }
+  }
+
+  /**
+   * Opens data written by {@link #serializeToStream}. The builder uses the native decompressor when it is available,
+   * unlike {@link LZ4BlockInputStream#LZ4BlockInputStream(InputStream)}, which uses a slower Java one since lz4-java
+   * 1.8.1.
+   */
+  private static LZ4BlockInputStream openSpilledData(final InputStream in)
+  {
+    return LZ4BlockInputStream.newBuilder().build(in);
   }
 
   private void deleteFiles()
