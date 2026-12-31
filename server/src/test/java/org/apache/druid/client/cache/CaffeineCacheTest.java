@@ -25,17 +25,20 @@ import com.google.common.primitives.Ints;
 import com.google.inject.Inject;
 import com.google.inject.Injector;
 import com.google.inject.name.Names;
+import net.jpountz.lz4.LZ4Exception;
 import org.apache.druid.guice.GuiceInjectors;
 import org.apache.druid.guice.JsonConfigProvider;
 import org.apache.druid.guice.JsonConfigurator;
 import org.apache.druid.guice.ManageLifecycle;
 import org.apache.druid.initialization.Initialization;
+import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.StringUtils;
 import org.apache.druid.java.util.common.lifecycle.Lifecycle;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Map;
@@ -111,6 +114,25 @@ public class CaffeineCacheTest extends CacheTestBase<CaffeineCache>
     final CacheProvider cacheProvider = injector.getInstance(CacheProvider.class);
     Assertions.assertNotNull(cacheProvider);
     Assertions.assertEquals(CaffeineCacheProvider.class, cacheProvider.getClass());
+  }
+
+  @Test
+  public void testWrongLengthHeader()
+  {
+    final byte[] value = new byte[1000];
+    final Cache.NamedKey key = new Cache.NamedKey("a", HI);
+    cache.put(key, value);
+    final ByteBuffer entry = ByteBuffer.wrap(cache.getCache().getIfPresent(key));
+
+    entry.putInt(0, value.length + 1);
+    final ISE e = Assertions.assertThrows(ISE.class, () -> cache.get(key));
+    Assertions.assertEquals("Expected a cached value of [1001] bytes, but got [1000]", e.getMessage());
+
+    entry.putInt(0, value.length - 1);
+    Assertions.assertThrows(LZ4Exception.class, () -> cache.get(key));
+
+    entry.putInt(0, value.length);
+    Assertions.assertArrayEquals(value, cache.get(key));
   }
 
   @Test

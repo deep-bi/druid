@@ -24,6 +24,8 @@ import org.apache.druid.client.cache.Cache.NamedKey;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.Random;
+
 public abstract class CacheTestBase<T extends Cache>
 {
   T cache;
@@ -33,6 +35,29 @@ public abstract class CacheTestBase<T extends Cache>
   {
     byte[] value = new byte[] {1, 0, -10, -55, 111};
     NamedKey key = CacheUtil.computeResultLevelCacheKey(new byte[] {1, 0, -10, 0});
+    cache.put(key, value);
+    Assertions.assertArrayEquals(value, cache.get(key));
+  }
+
+  @Test
+  public void testEmptyValue()
+  {
+    final byte[] value = new byte[0];
+    final NamedKey key = new NamedKey("empty", new byte[]{1, 2, 3});
+    cache.put(key, value);
+    Assertions.assertArrayEquals(value, cache.get(key));
+  }
+
+  @Test
+  public void testLargeCompressibleValue()
+  {
+    // The first half compresses well, the second half doesn't
+    final byte[] value = new byte[100_000];
+    new Random(0).nextBytes(value);
+    for (int i = 0; i < value.length / 2; i++) {
+      value[i] = (byte) (i % 50);
+    }
+    final NamedKey key = new NamedKey("large", new byte[]{1, 2, 3});
     cache.put(key, value);
     Assertions.assertArrayEquals(value, cache.get(key));
   }
