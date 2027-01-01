@@ -362,7 +362,7 @@ public class CompressionUtils
       throw new ISE("outDir[%s] must exist and be a directory", outDir);
     }
 
-    final LZ4BlockInputStream lz4In = new LZ4BlockInputStream(in);
+    final LZ4BlockInputStream lz4In = openLz4Stream(in);
     final DataInputStream dataIn = new DataInputStream(lz4In);
 
     final int fileCount = dataIn.readInt();
@@ -798,7 +798,7 @@ public class CompressionUtils
     if (fileName.endsWith(Format.GZ.getSuffix())) {
       return gzipInputStream(in);
     } else if (fileName.endsWith(Format.LZ4.getSuffix())) {
-      return new LZ4BlockInputStream(in);
+      return openLz4Stream(in);
     } else if (fileName.endsWith(Format.BZ2.getSuffix())) {
       return new BZip2CompressorInputStream(in, true);
     } else if (fileName.endsWith(Format.XZ.getSuffix())) {
@@ -832,6 +832,16 @@ public class CompressionUtils
     } else {
       return in;
     }
+  }
+
+  /**
+   * Opens a stream in the block format of lz4-java, which can come from outside Druid. The builder uses the safe
+   * decompressor. It never reads past the end of a compressed block, and it is native when possible, unlike the slower
+   * Java one that {@link LZ4BlockInputStream#LZ4BlockInputStream(InputStream)} uses since lz4-java 1.8.1.
+   */
+  private static LZ4BlockInputStream openLz4Stream(final InputStream in)
+  {
+    return LZ4BlockInputStream.newBuilder().build(in);
   }
 
   /**
