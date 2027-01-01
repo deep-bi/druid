@@ -19,6 +19,7 @@
 
 package org.apache.druid.msq.indexing.report;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -44,6 +45,8 @@ import org.apache.druid.segment.TestHelper;
 import org.apache.druid.segment.column.ColumnType;
 import org.apache.druid.segment.column.RowSignature;
 import org.apache.druid.testing.TemporaryFolderExtension;
+import org.joda.time.DateTime;
+import org.joda.time.Interval;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -53,6 +56,7 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public class MSQTaskReportTest
@@ -246,5 +250,36 @@ public class MSQTaskReportTest
     Assertions.assertEquals(TASK_ID, report2.getTaskId());
     Assertions.assertEquals(report.getPayload().getStatus().getStatus(), report2.getPayload().getStatus().getStatus());
     Assertions.assertEquals(report.getPayload().getStages(), report2.getPayload().getStages());
+  }
+
+  @Test
+  public void testStageDurationIsWrittenOnceStageHasStarted()
+  {
+    final ObjectMapper mapper = TestHelper.makeJsonMapper()
+                                          .registerModules(new MSQIndexingModule().getJacksonModules());
+
+    final DateTime startTime = DateTimes.of("2000-01-01");
+    final MSQStagesReport startedReport = makeStagesReport(ImmutableMap.of(0, new Interval(startTime, startTime)));
+    final JsonNode startedStage = mapper.valueToTree(startedReport).get(0);
+    Assertions.assertTrue(startedStage.has("startTime"));
+    Assertions.assertTrue(startedStage.has("duration"), "duration of a stage that took less than 1 ms");
+    Assertions.assertEquals(0, startedStage.get("duration").longValue());
+
+    final MSQStagesReport notStartedReport = makeStagesReport(ImmutableMap.of());
+    final JsonNode notStartedStage = mapper.valueToTree(notStartedReport).get(0);
+    Assertions.assertFalse(notStartedStage.has("startTime"));
+    Assertions.assertFalse(notStartedStage.has("duration"));
+  }
+
+  private static MSQStagesReport makeStagesReport(final Map<Integer, Interval> stageRuntimeMap)
+  {
+    return MSQStagesReport.create(
+        QUERY_DEFINITION,
+        ImmutableMap.of(),
+        stageRuntimeMap,
+        ImmutableMap.of(),
+        ImmutableMap.of(),
+        ImmutableMap.of()
+    );
   }
 }
