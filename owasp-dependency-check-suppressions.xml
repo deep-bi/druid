@@ -771,13 +771,4 @@
     <packageUrl regex="true">^pkg:maven/io\.grpc/grpc-.*@.*$</packageUrl>
     <cve>CVE-2026-33186</cve> <!-- Only applicable to gRPC Go (google.golang.org/grpc < 1.79.3), not gRPC Java - https://nvd.nist.gov/vuln/detail/CVE-2026-33186 -->
   </suppress>
-
-  <suppress>
-    <notes><![CDATA[
-    file name: pac4j-*-5.7.3.jar (all pac4j artifacts)
-    ]]></notes>
-    <packageUrl regex="true">^pkg:maven/org\.pac4j/pac4j-.*@5\.7\.3$</packageUrl>
-    <cve>CVE-2026-40458</cve> <!-- CSRF vulnerability - not applicable as Druid explicitly disables CSRF checks by using authorizer="none" in Pac4jFilter for API/web service usage -->
-    <cve>CVE-2026-40459</cve> <!-- LDAP injection vulnerability - not applicable as Druid uses OIDC authentication (pac4j-oidc), not LDAP authentication -->
-  </suppress>
 </suppressions>
