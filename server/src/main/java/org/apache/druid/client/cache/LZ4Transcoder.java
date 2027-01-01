@@ -23,11 +23,16 @@ import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
 import net.jpountz.lz4.LZ4SafeDecompressor;
 import net.spy.memcached.transcoders.SerializingTranscoder;
+import org.apache.druid.java.util.common.ISE;
 
 import java.nio.ByteBuffer;
 
 public class LZ4Transcoder extends SerializingTranscoder
 {
+  /**
+   * LZ4 can't compress data by more than this factor, because no byte of a block stands for more than 255 bytes.
+   */
+  private static final long MAX_COMPRESSION_RATIO = 255;
 
   private final LZ4Factory lz4Factory = LZ4Factory.fastestInstance();
 
@@ -68,10 +73,18 @@ public class LZ4Transcoder extends SerializingTranscoder
     if (in != null) {
       LZ4SafeDecompressor decompressor = lz4Factory.safeDecompressor();
 
-      int size = ByteBuffer.wrap(in).getInt();
+      final int size = ByteBuffer.wrap(in).getInt();
+      final int compressedSize = in.length - Integer.BYTES;
+      // Entries come from outside, so check the size before allocating memory for it
+      if (size < 0 || size > compressedSize * MAX_COMPRESSION_RATIO) {
+        throw new ISE("Length [%d] of a cached value is not possible for [%d] compressed bytes", size, compressedSize);
+      }
 
       out = new byte[size];
-      decompressor.decompress(in, Integer.BYTES, in.length - Integer.BYTES, out, 0, out.length);
+      final int actualSize = decompressor.decompress(in, Integer.BYTES, compressedSize, out, 0, out.length);
+      if (actualSize != size) {
+        throw new ISE("Expected a cached value of [%d] bytes, but got [%d]", size, actualSize);
+      }
     }
     return out == null ? null : out;
   }
