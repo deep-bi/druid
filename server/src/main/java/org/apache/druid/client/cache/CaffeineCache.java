@@ -27,7 +27,8 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import net.jpountz.lz4.LZ4Compressor;
 import net.jpountz.lz4.LZ4Factory;
-import net.jpountz.lz4.LZ4FastDecompressor;
+import net.jpountz.lz4.LZ4SafeDecompressor;
+import org.apache.druid.java.util.common.ISE;
 import org.apache.druid.java.util.common.lifecycle.LifecycleStop;
 import org.apache.druid.java.util.common.logger.Logger;
 import org.apache.druid.java.util.emitter.service.ServiceEmitter;
@@ -47,7 +48,8 @@ public class CaffeineCache implements org.apache.druid.client.cache.Cache
   private static final int FIXED_COST = 8; // Minimum cost in "weight" per entry;
   private static final int MAX_DEFAULT_BYTES = 1024 * 1024 * 1024;
   private static final LZ4Factory LZ4_FACTORY = LZ4Factory.fastestInstance();
-  private static final LZ4FastDecompressor LZ4_DECOMPRESSOR = LZ4_FACTORY.fastDecompressor();
+  // Despite its name, fastDecompressor() is slower: since lz4-java 1.8.1 it no longer uses the native implementation.
+  private static final LZ4SafeDecompressor LZ4_DECOMPRESSOR = LZ4_FACTORY.safeDecompressor();
   private static final LZ4Compressor LZ4_COMPRESSOR = LZ4_FACTORY.fastCompressor();
 
   private final Cache<NamedKey, byte[]> cache;
@@ -184,7 +186,17 @@ public class CaffeineCache implements org.apache.druid.client.cache.Cache
     }
     final int decompressedLen = ByteBuffer.wrap(bytes).getInt();
     final byte[] out = new byte[decompressedLen];
-    LZ4_DECOMPRESSOR.decompress(bytes, Integer.BYTES, out, 0, out.length);
+    final int actualLen = LZ4_DECOMPRESSOR.decompress(
+        bytes,
+        Integer.BYTES,
+        bytes.length - Integer.BYTES,
+        out,
+        0,
+        out.length
+    );
+    if (actualLen != decompressedLen) {
+      throw new ISE("Expected a cached value of [%d] bytes, but got [%d]", decompressedLen, actualLen);
+    }
     return out;
   }
 

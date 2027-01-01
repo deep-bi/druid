@@ -449,6 +449,35 @@ public class CompressionUtilsTest
   }
 
   @Test
+  public void testDecompressLz4WithSeveralBlocks() throws IOException
+  {
+    // LZ4BlockOutputStream writes blocks of 64 KB
+    final byte[] expected = StringUtils.toUtf8(StringUtils.repeat(CONTENT, 20));
+    try (InputStream in = CompressionUtils.decompress(new ByteArrayInputStream(lz4Compress(expected)), "file.lz4")) {
+      Assert.assertArrayEquals(expected, ByteStreams.toByteArray(in));
+    }
+  }
+
+  @Test
+  public void testDecompressDamagedLz4() throws IOException
+  {
+    final byte[] compressed = lz4Compress(EXPECTED);
+    compressed[compressed.length / 2] ^= 1;
+    try (InputStream in = CompressionUtils.decompress(new ByteArrayInputStream(compressed), "file.lz4")) {
+      Assert.assertThrows(IOException.class, () -> ByteStreams.toByteArray(in));
+    }
+  }
+
+  private static byte[] lz4Compress(final byte[] bytes) throws IOException
+  {
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (OutputStream lz4Out = new LZ4BlockOutputStream(out)) {
+      lz4Out.write(bytes);
+    }
+    return out.toByteArray();
+  }
+
+  @Test
   public void testGoodGZStream() throws IOException
   {
     final File tmpDir = temporaryFolder.newFolder("testGoodGZStream");
