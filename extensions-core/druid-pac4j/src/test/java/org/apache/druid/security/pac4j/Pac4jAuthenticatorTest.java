@@ -29,6 +29,7 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.nimbusds.jwt.proc.BadJWTException;
 import com.nimbusds.oauth2.sdk.util.URLUtils;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -60,6 +61,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Runs OIDC logins through the filter of {@link Pac4jAuthenticator}, against an identity provider on localhost.
@@ -68,8 +70,11 @@ public class Pac4jAuthenticatorTest
 {
   private static final String CLIENT_ID = "druid";
   private static final String PAGE = "/unified-console.html";
+  private static final String NO_CODE = "OIDC callback has no authorization code";
 
   private HttpServer identityProvider;
+  private final AtomicInteger userInfoRequests = new AtomicInteger();
+  private boolean idTokenInTokenResponse = true;
   private String issuer;
   private RSAKey signingKey;
   private Filter filter;
@@ -107,21 +112,21 @@ public class Pac4jAuthenticatorTest
         exchange -> respond(
             exchange,
             StringUtils.format(
-                "{\"token_type\":\"Bearer\",\"expires_in\":600,\"access_token\":\"opaque\",\"id_token\":\"%s\"}",
-                idToken()
+                "{\"token_type\":\"Bearer\",\"expires_in\":600,\"access_token\":\"opaque\"%s}",
+                idTokenInTokenResponse ? StringUtils.format(",\"id_token\":\"%s\"", idToken()) : ""
             )
         )
     );
-    identityProvider.createContext("/userinfo", exchange -> respond(exchange, "{\"sub\":\"alice\"}"));
+    identityProvider.createContext(
+        "/userinfo",
+        exchange -> {
+          userInfoRequests.incrementAndGet();
+          respond(exchange, "{\"sub\":\"alice\"}");
+        }
+    );
     identityProvider.start();
 
-    filter = new Pac4jAuthenticator(
-        "pac4j",
-        "authorizer",
-        new Pac4jCommonConfig(false, new DefaultPasswordProvider("passphrase"), null),
-        createOidcConfig(),
-        () -> null
-    ).getFilter();
+    filter = createFilter();
   }
 
   @After
@@ -145,6 +150,46 @@ public class Pac4jAuthenticatorTest
     Assert.assertEquals("alice", result.getIdentity());
     Assert.assertEquals("authorizer", result.getAuthorizerName());
     Assert.assertEquals("pac4j", result.getAuthenticatedBy());
+    Assert.assertEquals(1, userInfoRequests.get());
+  }
+
+  @Test
+  public void testLoginWithoutIdTokenIsRefused() throws Exception
+  {
+    idTokenInTokenResponse = false;
+    startLogin();
+
+    assertRefused(ImmutableMap.of("code", "code"), "OIDC token response has no ID token");
+    Assert.assertEquals(0, userInfoRequests.get());
+  }
+
+  @Test
+  public void testLoginWithIdTokenOnlyInCallbackIsRefused() throws Exception
+  {
+    idTokenInTokenResponse = false;
+    startLogin();
+
+    assertRefused(ImmutableMap.of("code", "code", "id_token", idToken()), "OIDC token response has no ID token");
+    Assert.assertEquals(0, userInfoRequests.get());
+  }
+
+  @Test
+  public void testIdTokenWithAnotherNonceIsRefused() throws Exception
+  {
+    startLogin();
+    nonce = "other";
+
+    final TechnicalException exception = refusedCallback(ImmutableMap.of("code", "code"));
+    Assert.assertTrue(exception.toString(), exception.getCause() instanceof BadJWTException);
+    Assert.assertEquals(0, userInfoRequests.get());
+  }
+
+  @Test
+  public void testFilterIsCreatedWhileIdentityProviderIsDown()
+  {
+    identityProvider.stop(0);
+
+    Assert.assertNotNull(createFilter());
   }
 
   @Test
@@ -152,7 +197,7 @@ public class Pac4jAuthenticatorTest
   {
     startLogin();
 
-    assertRefused(ImmutableMap.of("access_token", "opaque", "token_type", "Bearer"));
+    assertRefused(ImmutableMap.of("access_token", "opaque", "token_type", "Bearer"), NO_CODE);
   }
 
   @Test
@@ -160,7 +205,7 @@ public class Pac4jAuthenticatorTest
   {
     startLogin();
 
-    assertRefused(ImmutableMap.of("id_token", idToken()));
+    assertRefused(ImmutableMap.of("id_token", idToken()), NO_CODE);
   }
 
   @Test
@@ -168,7 +213,7 @@ public class Pac4jAuthenticatorTest
   {
     startLogin();
 
-    assertRefused(ImmutableMap.of("id_token", idToken(), "access_token", "opaque", "token_type", "Bearer"));
+    assertRefused(ImmutableMap.of("id_token", idToken(), "access_token", "opaque", "token_type", "Bearer"), NO_CODE);
   }
 
   @Test
@@ -181,7 +226,12 @@ public class Pac4jAuthenticatorTest
     Assert.assertNull(openPage());
   }
 
-  private void assertRefused(Map<String, String> callbackParameters) throws Exception
+  private void assertRefused(Map<String, String> callbackParameters, String message) throws Exception
+  {
+    Assert.assertEquals(message, refusedCallback(callbackParameters).getMessage());
+  }
+
+  private TechnicalException refusedCallback(Map<String, String> callbackParameters) throws Exception
   {
     TechnicalException exception = null;
     try {
@@ -193,7 +243,7 @@ public class Pac4jAuthenticatorTest
 
     Assert.assertNull(openPage());
     Assert.assertNotNull("Callback was not refused", exception);
-    Assert.assertEquals("OIDC callback has no authorization code", exception.getMessage());
+    return exception;
   }
 
   /**
@@ -297,6 +347,17 @@ public class Pac4jAuthenticatorTest
       throw new RuntimeException(e);
     }
     return token.serialize();
+  }
+
+  private Filter createFilter()
+  {
+    return new Pac4jAuthenticator(
+        "pac4j",
+        "authorizer",
+        new Pac4jCommonConfig(false, new DefaultPasswordProvider("passphrase"), null),
+        createOidcConfig(),
+        () -> null
+    ).getFilter();
   }
 
   private OIDCConfig createOidcConfig()

@@ -145,6 +145,7 @@ public class Pac4jAuthenticator implements Authenticator
 
     OidcClient oidcClient = new OidcClient(oidcConf);
     oidcClient.setCredentialsExtractor(new AuthorizationCodeExtractor(oidcConf, oidcClient));
+    oidcClient.setAuthenticator(new AuthorizationCodeAuthenticator(oidcConf, oidcClient));
     oidcClient.setUrlResolver(new DefaultUrlResolver(true));
     oidcClient.setCallbackUrlResolver(new NoParameterCallbackUrlResolver());
 
