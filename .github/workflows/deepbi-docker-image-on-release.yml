@@ -1,0 +1,19 @@
+name: "Deepbi Docker Image on release"
+
+on:
+  release:
+    types: [published, released]
+
+permissions: {}
+
+jobs:
+  docker-image:
+    if: github.event.action == 'released' || github.event.release.prerelease
+    permissions:
+      contents: write
+    uses: deep-bi/druid/.github/workflows/deepbi-docker-image.yml@master
+    with:
+      release_tag: ${{ github.event.release.tag_name }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
