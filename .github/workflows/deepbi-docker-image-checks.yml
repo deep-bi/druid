@@ -56,4 +56,5 @@ jobs:
             -ignore 'unexpected key "queue" for "concurrency" section' \
             -ignore 'property "workflow_(repository|sha)" is not defined' \
             .github/workflows/deepbi-docker-image.yml \
+            .github/workflows/deepbi-docker-image-alias.yml \
             .github/workflows/deepbi-docker-image-checks.yml

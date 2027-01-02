@@ -432,6 +432,76 @@ run_script floating-tags.sh REGISTRY=localhost:5000 2> /dev/null
 expect "a dry run of a pre-release moves no tag" "38.0.0-deepbi4 is a pre-release" \
   "$(jq -r '.skipped' "${WORK}/floating.json")"
 
+# Manual Docker alias corrections. Use full digests as update-alias.sh checks their format.
+alias_source="sha256:$(printf '%064x' 384)"
+alias_newer="sha256:$(printf '%064x' 385)"
+alias_scenario() {
+  scenario
+  api repos/deep-bi/druid/releases/tags/v38.0.0-deepbi4 \
+    '{"id": 104, "tag_name": "v38.0.0-deepbi4", "draft": false, "prerelease": false, "assets": []}'
+  set_tag docker.io 38.0.0-deepbi4 "${alias_source}"
+  set_tag docker.io 38.0.0-deepbi5 "${alias_newer}"
+  set_tag docker.io 38.0-latest "${alias_newer}"
+  set_tag docker.io latest "${alias_newer}"
+}
+
+# manual_alias <preview|apply> <source> <alias> [plan]: run each job with a fresh work directory.
+manual_alias() {
+  env PATH="${FAKE_BIN}:${PATH}" GITHUB_REPOSITORY=deep-bi/druid GH_TOKEN=fake WORK_DIR="${WORK}/$1" \
+    SOURCE_TAG="$2" TARGET_ALIAS="$3" EXPECTED_PLAN="${4:-}" AUTHFILE="${WORK}/auth.json" \
+    GITHUB_OUTPUT="${WORK}/outputs" GITHUB_STEP_SUMMARY="${WORK}/summary" bash "${SCRIPTS}/update-alias.sh" "$1"
+}
+
+alias_scenario
+expect "manual preview accepts a published version" ok \
+  "$(manual_alias preview 38.0.0-deepbi4 38.0-latest 2> /dev/null && echo ok)"
+expect "the preview leaves both aliases alone" "${alias_newer} ${alias_newer}" "$(tag_digests docker.io 38.0-latest latest)"
+alias_plan="$(sed -n 's/^plan=//p' "${WORK}/outputs")"
+expect_refusal "a plan for one alias cannot move another" "changed after preview" \
+  manual_alias apply 38.0.0-deepbi4 latest "${alias_plan}"
+expect "a manual rollback can choose an older image" ok \
+  "$(manual_alias apply 38.0.0-deepbi4 38.0-latest "${alias_plan}" 2> /dev/null && echo ok)"
+expect "only the requested alias changed" "${alias_source} ${alias_newer} ${alias_source} ${alias_newer}" \
+  "$(tag_digests docker.io 38.0-latest latest 38.0.0-deepbi4 38.0.0-deepbi5)"
+manual_alias preview v38.0.0-deepbi4 38.0-latest 2> /dev/null
+expect "a matching digest skips the write job" "changed=false" "$(tail -1 "${WORK}/outputs")"
+
+alias_scenario
+rm "${FAKE_REGISTRY}/docker.io/deepbi/druid/latest"
+manual_alias preview v38.0.0-deepbi4 latest 2> /dev/null
+alias_plan="$(sed -n 's/^plan=//p' "${WORK}/outputs")"
+expect "an optional v is accepted when creating latest" ok \
+  "$(manual_alias apply v38.0.0-deepbi4 latest "${alias_plan}" 2> /dev/null && echo ok)"
+expect "creating latest leaves the line alone" "${alias_source} ${alias_newer}" "$(tag_digests docker.io latest 38.0-latest)"
+
+alias_scenario
+expect_refusal "rejects a floating source" "Expected a release version" manual_alias preview latest 38.0-latest
+expect_refusal "rejects a different release line" "the target must be" manual_alias preview 38.0.0-deepbi4 37.0-latest
+expect_refusal "never overwrites a version" "the target must be" manual_alias preview 38.0.0-deepbi4 38.0.0-deepbi5
+manual_alias preview 38.0.0-deepbi4 latest 2> /dev/null
+alias_plan="$(sed -n 's/^plan=//p' "${WORK}/outputs")"
+expect_refusal "apply requires a preview" "changed after preview" manual_alias apply 38.0.0-deepbi4 latest
+set_tag docker.io latest "sha256:$(printf '%064x' 386)"
+expect_refusal "a concurrent publisher invalidates the plan" "changed after preview" \
+  manual_alias apply 38.0.0-deepbi4 latest "${alias_plan}"
+set_tag docker.io latest "${alias_newer}"
+set_tag docker.io 38.0.0-deepbi4 "sha256:$(printf '%064x' 387)"
+expect_refusal "a replaced source invalidates the plan" "changed after preview" \
+  manual_alias apply 38.0.0-deepbi4 latest "${alias_plan}"
+set_tag docker.io 38.0.0-deepbi4 "${alias_source}"
+release_now '{prerelease: true}'
+expect_refusal "a pre-release at the final check cannot move latest" "became a pre-release" \
+  manual_alias apply 38.0.0-deepbi4 latest "${alias_plan}"
+expect "refused writes leave latest unchanged" "${alias_newer}" "$(tag_digests docker.io latest)"
+rm "${FAKE_REGISTRY}/docker.io/deepbi/druid/38.0.0-deepbi4"
+expect_refusal "requires an existing image" "No Docker Hub image" manual_alias preview 38.0.0-deepbi4 latest
+api repos/deep-bi/druid/releases/tags/v38.0.0-deepbi4 \
+  '{"id": 104, "tag_name": "v38.0.0-deepbi4", "draft": false, "prerelease": true, "assets": []}'
+expect_refusal "a pre-release cannot pass preview" "published stable release" manual_alias preview 38.0.0-deepbi4 latest
+api repos/deep-bi/druid/releases/tags/v38.0.0-deepbi4 \
+  '{"id": 104, "tag_name": "v38.0.0-deepbi4", "draft": true, "prerelease": false, "assets": []}'
+expect_refusal "a draft cannot pass preview" "still a draft" manual_alias preview 38.0.0-deepbi4 latest
+
 # Image platforms and archives
 
 expect "the architecture of an image platform" arm64 "$(platform_arch linux/arm64)"

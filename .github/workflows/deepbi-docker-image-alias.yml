@@ -1,0 +1,96 @@
+# Copyright 2027 Deep BI, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A one-time correction. The next automatic publish can select a newer release again.
+name: "Deepbi Docker Image Alias"
+run-name: ${{ inputs.dry_run && 'Preview' || 'Set' }} deepbi/druid:${{ inputs.target_alias }} to ${{ inputs.source_tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: "Existing Docker tag, e.g. 38.0.0-deepbi4. A leading v is optional."
+        type: string
+        required: true
+      target_alias:
+        description: "One alias to create or replace, e.g. latest or 38.0-latest for a 38.0 release"
+        type: string
+        required: true
+      dry_run:
+        description: "Show the current and proposed digests without writing to Docker Hub"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  SCRIPTS: .github/scripts/docker-image
+  SOURCE_TAG: ${{ inputs.source_tag }}
+  TARGET_ALIAS: ${{ inputs.target_alias }}
+
+jobs:
+  preview:
+    if: github.repository == 'deep-bi/druid' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      plan: ${{ steps.preview.outputs.plan }}
+      changed: ${{ steps.preview.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/docker-image
+          persist-credentials: false
+
+      - name: Check the release and compare Docker Hub digests
+        id: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "${SCRIPTS}/update-alias.sh" preview
+
+  update:
+    needs: preview
+    if: ${{ !inputs.dry_run && needs.preview.outputs.changed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: dockerhub
+    # Share the lock with the publish job in deepbi-docker-image.yml.
+    concurrency:
+      group: deepbi-docker-image-publish
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/docker-image
+          persist-credentials: false
+
+      - name: Log in to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: bash "${SCRIPTS}/registry-login.sh"
+
+      - name: Recheck the release and digests, then update and verify one alias
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_PLAN: ${{ needs.preview.outputs.plan }}
+          AUTHFILE: ${{ runner.temp }}/dockerhub-auth.json
+        run: bash "${SCRIPTS}/update-alias.sh" apply
+
+      - name: Log out of Docker Hub
+        if: always()
+        run: |
+          docker logout docker.io > /dev/null 2>&1 || true
+          rm -f "${RUNNER_TEMP}/dockerhub-auth.json"
